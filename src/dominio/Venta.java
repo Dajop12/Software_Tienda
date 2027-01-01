@@ -44,6 +44,7 @@ public class Venta implements Serializable {
     private String estado = "ACTIVA"; // ACTIVA | CANCELADA (F9)
     private String motivoCancel = "";
     private double recibido; // efectivo entregado por el cliente (0 = no aplica)
+    private String facturaNombre, facturaDocumento, facturaDireccion; // a nombre de quién va la factura (null = no se pidió)
     private String turnoId = ""; // turno de caja en que se cobró
 
     public Venta(String id, String fecha, String vendedor) {
@@ -58,6 +59,14 @@ public class Venta implements Serializable {
     public double getRecibido() { return recibido; }
     public void setRecibido(double r) { this.recibido = r; }
     public double getCambio() { return recibido > total ? recibido - total : 0; }
+    public String getFacturaNombre() { return facturaNombre == null ? "" : facturaNombre; }
+    public String getFacturaDocumento() { return facturaDocumento == null ? "" : facturaDocumento; }
+    public String getFacturaDireccion() { return facturaDireccion == null ? "" : facturaDireccion; }
+    public void setFactura(String nombre, String documento, String direccion) {
+        facturaNombre = nombre.trim();
+        facturaDocumento = documento.trim();
+        facturaDireccion = direccion.trim();
+    }
     public String getTurnoId() { return turnoId == null ? "" : turnoId; }
     public void setTurnoId(String t) { this.turnoId = t == null ? "" : t; }
     public String getClienteId() { return clienteId == null ? "" : clienteId; }

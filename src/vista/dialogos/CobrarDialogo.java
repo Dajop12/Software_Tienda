@@ -200,7 +200,8 @@ public class CobrarDialogo extends Dialogo {
         campoLibre(c);
         titulo("Venta lista");
         String ticket = Ticket.deVenta(v);
-        botones(Ui.al(Ui.grande(Ui.secundario("Imprimir ticket", "printer")), () -> Ticket.imprimir(this, ticket)),
+        botones(Ui.al(Ui.grande(Ui.secundario("Ticket", "printer")), () -> Ticket.imprimir(this, ticket)),
+                Ui.al(Ui.grande(Ui.secundario("Factura", "receipt")), () -> Factura.hacer(this, v, true)),
                 Ui.al(Ui.grande(Ui.primario("Nueva venta", "shopping-cart")), this::dispose));
         ajustar();
         getRootPane().getDefaultButton().requestFocusInWindow();

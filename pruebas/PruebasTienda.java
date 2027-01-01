@@ -82,6 +82,20 @@ public class PruebasTienda {
         es("repetir no duplica", ventas, g.getVentas().size());
         es("repetir no mueve stock", stockFinal, g.buscarProducto("P-001").getStock());
 
+        // factura: el cliente queda guardado, y una venta larga ocupa varias hojas
+        g.getVentas().get(g.getVentas().size() - 1).setFactura(" Comercial Ñandú ", "900.123-4", "");
+        g.guardarTodo();
+        g.recargar();
+        Venta fv = g.getVentas().stream().filter(x -> x.getFacturaNombre().equals("Comercial Ñandú")).findFirst().orElse(null);
+        es("la factura recuerda al cliente", "900.123-4", fv == null ? "no está" : fv.getFacturaDocumento());
+        vista.componentes.Tema.aplicar(false);
+        Path pdf = Paths.get("factura.pdf");
+        es("factura corta, una hoja", 1, new vista.dialogos.Factura(g.getVentas().get(0)).escribirPdf(pdf));
+        Venta larga = new Venta("V-L", "2027-01-01 10:00", "admin");
+        for (int i = 1; i <= 60; i++) larga.agregarItem(new Venta.Item("P", "Producto de nombre bastante largo para que ocupe dos renglones número " + i, i, 1234.5));
+        es("factura larga, varias hojas", true, new vista.dialogos.Factura(larga).escribirPdf(pdf) > 2);
+        es("es un PDF", "%PDF", new String(Files.readAllBytes(pdf), 0, 4));
+
         // lo borrado no reaparece al abrir
         g.getClientes().clear();
         g.guardarTodo();

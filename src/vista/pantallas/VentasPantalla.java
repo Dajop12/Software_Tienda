@@ -14,6 +14,7 @@ import javax.swing.*;
 import servicio.Dinero;
 import vista.MainFrame;
 import vista.componentes.*;
+import vista.dialogos.Factura;
 import vista.dialogos.Ticket;
 
 /** Historial de ventas y de cierres de caja. */
@@ -116,7 +117,7 @@ public class VentasPantalla extends Pantalla {
         if (filtro == 3) { fichaCierre(cierres.elegido()); return; }
         Venta v = ventas.elegido();
         if (v == null) {
-            poner(ficha, Ui.vacio("receipt", "Toca una venta", "Aquí verás qué se vendió y podrás imprimir el ticket.", null));
+            poner(ficha, Ui.vacio("receipt", "Toca una venta", "Aquí verás qué se vendió y podrás imprimir el ticket o la factura.", null));
             return;
         }
         Ui.Columna c = new Ui.Columna();
@@ -136,6 +137,7 @@ public class VentasPantalla extends Pantalla {
         if (yo.esAdmin()) c.mas(Ui.dato("Ganaste", Dinero.fmt(v.getGanancia())), 8);
         c.mas(Ui.dato("Folio", v.getFolio()), 8);
         c.mas(Ui.al(Ui.secundario("Ver e imprimir ticket", "printer"), () -> Ticket.mostrar(this, "Ticket", Ticket.deVenta(v))), 20);
+        c.mas(Ui.al(Ui.secundario("Factura", "receipt"), () -> Factura.hacer(this, v, yo.puedeVender())), 8);
         if (!v.isCancelada() && yo.puedeVender()) c.mas(Ui.al(Ui.peligro("Cancelar venta", "undo-2"), () -> cancelar(v)), 8);
         poner(ficha, c);
     }

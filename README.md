@@ -19,6 +19,7 @@ La primera vez, tres pasos cortos te piden el nombre de la tienda, tu nombre con
 | Fiar | En *Cobrar*, elige **Fiado** y el cliente. |
 | Recibir un pago de fiado | **Clientes**: toca a la persona y pulsa *Recibir pago*. |
 | Anotar mercancía que llegó | **Productos**: toca el producto y pulsa *Llegó mercancía*. |
+| Dar una factura | Al terminar de cobrar, o después en **Ventas**: pulsa *Factura*. Se imprime o se guarda en PDF. |
 | Cancelar una venta | **Ventas**: toca la venta y cancélala. Los productos y la deuda regresan solos. |
 | Cerrar el día | **Vender**: *Cerrar caja*. Cuentas el dinero y te dice si falta o sobra. |
 | Recuperar una copia | **Ajustes**: *Copias de seguridad*. |
