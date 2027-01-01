@@ -3,6 +3,8 @@ package datos;
 import dominio.*;
 import servicio.Auditoria;
 import servicio.Bitacora;
+import servicio.ConfigTienda;
+import servicio.Dinero;
 import servicio.PushService;
 import java.io.*;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -29,6 +31,7 @@ public class GestorDatos {
     private List<Cliente> clientes = new ArrayList<>();
     private List<TurnoCaja> turnos = new ArrayList<>();
     private List<CompraProveedor> compras = new ArrayList<>();
+    private List<Pago> pagos = new ArrayList<>();
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -51,6 +54,10 @@ public class GestorDatos {
     public List<Cliente> getClientes() { return clientes; }
     public List<TurnoCaja> getTurnos() { return turnos; }
     public List<CompraProveedor> getCompras() { return compras; }
+    public List<Pago> getPagos() { return pagos; }
+
+    /** Vuelve a leer data/ (tras restaurar una copia). */
+    public synchronized void recargar() { cargarTodo(); }
 
     // ===== persistencia =====
     private <T> List<T> leer(String ruta, Class<T> tipo) {
@@ -107,7 +114,7 @@ public class GestorDatos {
 
     private void cargarTodo() {
         String[] archivos = {"usuarios.dat", "productos.dat", "ventas.dat", "proveedores.dat",
-                "movimientos.dat", "clientes.dat", "turnos.dat", "compras.dat"};
+                "movimientos.dat", "clientes.dat", "turnos.dat", "compras.dat", "pagos.dat"};
         boolean instalacionNueva = true;
         for (String archivo : archivos) {
             if (Files.exists(Paths.get("data", archivo))) {
@@ -116,8 +123,12 @@ public class GestorDatos {
             }
         }
         if (instalacionNueva) {
+            usuarios = new ArrayList<>();
+            usuarios.add(new Usuario("U-001", "Administrador", "admin", "1234", "ADMIN", true));
             crearDemo();
             guardarTodo();
+            ConfigTienda.set("bienvenida", "pendiente"); // muestra el asistente de primer uso
+            ConfigTienda.guardar();
         } else {
             usuarios = leerRequerido("data/usuarios.dat", Usuario.class);
             productos = leerRequerido("data/productos.dat", Producto.class);
@@ -127,6 +138,7 @@ public class GestorDatos {
             clientes = leerOpcional("data/clientes.dat", Cliente.class);
             turnos = leerOpcional("data/turnos.dat", TurnoCaja.class);
             compras = leerOpcional("data/compras.dat", CompraProveedor.class);
+            pagos = leerOpcional("data/pagos.dat", Pago.class);
             migrarProductos(); // compatibilidad .dat viejos (F1)
         }
         Bitacora.registrar("Datos cargados: " + usuarios.size() + " usuarios, "
@@ -172,50 +184,17 @@ public class GestorDatos {
                     continue;
                 }
             }
-            // Backfill de código de barras determinista y único.
-            // Los demo P-001..P-008 conservan su código documentado.
-            if (p.getCodigoBarras() == null || p.getCodigoBarras().isBlank()) {
+            // Los demo antiguos recuperan su código documentado; a los demás no se les inventa uno.
+            if (p.getCodigoBarras().isBlank()) {
                 String cod = codigoDemo(p.getId());
-                if (cod == null) {
-                    String base = "7501" + String.format("%08d", Math.abs(p.getId().hashCode()) % 100000000);
-                    cod = base;
-                    int suf = 0;
-                    while (!barras.add(cod)) cod = base.substring(0, 11) + (suf++ % 10);
-                } else if (!barras.add(cod)) {
-                    // Ya ocupado por otro producto: genera uno libre
-                    String base = "7501" + String.format("%08d", Math.abs((p.getId() + p.getNombre()).hashCode()) % 100000000);
-                    cod = base;
-                    int suf = 0;
-                    while (!barras.add(cod)) cod = base.substring(0, 11) + (suf++ % 10);
-                }
+                if (cod == null || !barras.add(cod)) continue;
                 p.setCodigoBarras(cod);
                 cambio = true;
             }
-            // Proveedor válido o genérico
-            if (p.getProveedorId() == null || p.getProveedorId().isBlank()
-                    || buscarProveedor(p.getProveedorId()) == null) {
-                p.setProveedorId("PR-001");
-                cambio = true;
-            }
         }
-        if (buscarProveedor("PR-001") == null) {
-            proveedores.add(new Proveedor("PR-001", "Distribuidora Tech", "555-0101"));
-            cambio = true;
-        }
-        if (buscarProveedor("PR-002") == null) {
-            proveedores.add(new Proveedor("PR-002", "Oficina Total", "555-0102"));
-            cambio = true;
-        }
-        if (buscarProveedor("PR-003") == null) {
-            proveedores.add(new Proveedor("PR-003", "Abarrotes El Centro", "555-0103"));
-            cambio = true;
-        }
-        if (buscarCliente("C-001") == null) {
-            clientes.add(new Cliente("C-001", "Doña Marta (fiado)", "555-0201"));
-            cambio = true;
-        }
-        if (buscarCliente("C-002") == null) {
-            clientes.add(new Cliente("C-002", "Tienda La Esquina", "555-0202"));
+        // Solo si falta el archivo: lo que el jefe borró no debe reaparecer al abrir.
+        if (!Files.exists(Paths.get("data/proveedores.dat"))) {
+            agregarProveedoresBase();
             cambio = true;
         }
         if (cambio) guardarTodo();
@@ -250,57 +229,97 @@ public class GestorDatos {
         escribir("data/clientes.dat", clientes);
         escribir("data/turnos.dat", turnos);
         escribir("data/compras.dat", compras);
+        escribir("data/pagos.dat", pagos);
     }
 
-    public void restaurarDemo() {
+    /** Carga los datos de ejemplo. Conserva usuarios y contraseñas. */
+    public synchronized void restaurarDemo() {
         crearDemo();
         guardarTodo();
-        Bitacora.registrar("Datos demo restaurados.");
+        Bitacora.registrar("Datos de ejemplo cargados.");
     }
 
-    // ===== datos demo =====
-    private void crearDemo() {
-        usuarios = new ArrayList<>();
-        usuarios.add(new Usuario("U-001", "Administrador", "admin", "1234", "ADMIN", true));
-        usuarios.add(new Usuario("U-002", "Vendedora Ana", "ana", "1234", "VENDEDOR", true));
-        usuarios.add(new Usuario("U-003", "Invitado", "invitado", "1234", "CONSULTA", true));
-
+    /** Deja la tienda en blanco para empezar de verdad. Conserva usuarios y contraseñas. */
+    public synchronized void vaciar() {
         productos = new ArrayList<>();
-        // Demo con costo (70% venta), stockMin y código de barras
-        productos.add(new Producto("P-001", "Laptop HP 15\"", "Electrónica", 8750, 12500, 8, 2, "750100001001", "PR-001", ""));
-        productos.add(new Producto("P-002", "Mouse inalámbrico", "Electrónica", 245, 350, 25, 10, "750100002002", "PR-001", ""));
-        productos.add(new Producto("P-003", "Teclado mecánico", "Electrónica", 630, 900, 12, 5, "750100003003", "PR-001", ""));
-        productos.add(new Producto("P-004", "Monitor 24\"", "Electrónica", 2240, 3200, 6, 3, "750100004004", "PR-001", ""));
-        productos.add(new Producto("P-005", "Silla oficina", "Oficina", 1470, 2100, 4, 2, "750100005005", "PR-002", ""));
-        productos.add(new Producto("P-006", "Cuaderno profesional", "Papelería", 60, 85, 50, 20, "750100006006", "PR-002", ""));
-        productos.add(new Producto("P-007", "Café molido 1kg", "Abarrotes", 154, 220, 30, 12, "750100007007", "PR-003", "2026-12-31"));
-        productos.add(new Producto("P-008", "Audífonos Bluetooth", "Electrónica", 525, 750, 3, 5, "750100008008", "PR-001", ""));
-
+        ventas = new ArrayList<>();
         proveedores = new ArrayList<>();
-        proveedores.add(new Proveedor("PR-001", "Distribuidora Tech", "555-0101"));
-        proveedores.add(new Proveedor("PR-002", "Oficina Total", "555-0102"));
-        proveedores.add(new Proveedor("PR-003", "Abarrotes El Centro", "555-0103"));
         movimientos = new ArrayList<>();
         clientes = new ArrayList<>();
-        clientes.add(new Cliente("C-001", "Doña Marta (fiado)", "555-0201"));
-        clientes.add(new Cliente("C-002", "Tienda La Esquina", "555-0202"));
         turnos = new ArrayList<>();
         compras = new ArrayList<>();
+        pagos = new ArrayList<>();
+        guardarTodo();
+        Bitacora.registrar("Tienda vaciada.");
+    }
 
+    private void agregarProveedoresBase() {
+        proveedores.add(new Proveedor("PR-001", "Distribuidora La Central", "555-0101"));
+        proveedores.add(new Proveedor("PR-002", "Lácteos del Valle", "555-0102"));
+        proveedores.add(new Proveedor("PR-003", "Abarrotes El Centro", "555-0103"));
+    }
+
+    private void demo(String nombre, String categoria, double costo, double precio, int stock, int min, int venceEnDias) {
+        int n = productos.size() + 1;
+        productos.add(new Producto(String.format("P-%03d", n), nombre, categoria, costo, precio, stock, min,
+                String.format("7501000%05d", n * 1001), "PR-003",
+                venceEnDias == 0 ? "" : java.time.LocalDate.now().plusDays(venceEnDias).toString()));
+    }
+
+    // ===== datos de ejemplo (minimarket) =====
+    private void crearDemo() {
+        productos = new ArrayList<>();
+        demo("Leche entera 1 L", "Lácteos", 19, 26, 24, 8, 9);
+        demo("Yogur de fresa", "Lácteos", 9, 14, 18, 6, 5);
+        demo("Queso fresco 400 g", "Lácteos", 42, 62, 7, 4, 12);
+        demo("Huevos (docena)", "Lácteos", 32, 44, 15, 6, 18);
+        demo("Pan de caja", "Panadería", 31, 45, 9, 5, 4);
+        demo("Croissant", "Panadería", 8, 15, 3, 6, 2);
+        demo("Manzana roja (kg)", "Frutas y verduras", 28, 42, 20, 6, 0);
+        demo("Zanahoria (kg)", "Frutas y verduras", 11, 18, 14, 5, 0);
+        demo("Refresco cola 600 ml", "Bebidas", 12, 19, 48, 12, 160);
+        demo("Agua natural 1 L", "Bebidas", 7, 13, 60, 12, 300);
+        demo("Jugo de naranja 1 L", "Bebidas", 20, 31, 11, 6, 40);
+        demo("Cerveza clara 355 ml", "Bebidas", 15, 23, 36, 12, 200);
+        demo("Papas fritas", "Botanas y dulces", 11, 18, 26, 10, 75);
+        demo("Galletas de chocolate", "Botanas y dulces", 13, 21, 19, 8, 120);
+        demo("Paleta de caramelo", "Botanas y dulces", 2, 5, 80, 20, 300);
+        demo("Arroz 1 kg", "Despensa", 21, 32, 22, 8, 0);
+        demo("Frijol negro 1 kg", "Despensa", 29, 43, 0, 6, 0);
+        demo("Café molido 250 g", "Despensa", 48, 72, 8, 4, 240);
+        demo("Atún en lata", "Despensa", 14, 22, 31, 10, 500);
+        demo("Jabón de baño", "Limpieza", 10, 17, 25, 8, 0);
+        demo("Detergente 1 kg", "Limpieza", 33, 49, 12, 5, 0);
+        demo("Papel higiénico x4", "Limpieza", 27, 39, 4, 6, 0);
+
+        proveedores = new ArrayList<>();
+        agregarProveedoresBase();
+        movimientos = new ArrayList<>();
+        clientes = new ArrayList<>();
+        clientes.add(new Cliente("C-001", "Doña Marta", "555-0201"));
+        clientes.add(new Cliente("C-002", "Don Luis", "555-0202"));
+        turnos = new ArrayList<>();
+        compras = new ArrayList<>();
+        pagos = new ArrayList<>();
         ventas = new ArrayList<>();
-        // 5 ventas en los últimos días para que la gráfica se vea viva
-        String[] vends = {"admin", "ana", "admin", "ana", "admin"};
-        String[][] itemsDemo = {
-            {"P-002", "2"}, {"P-006", "5"}, {"P-003", "1"},
-            {"P-007", "3"}, {"P-002", "1"}
+        String cajero = usuarios.isEmpty() ? "admin" : usuarios.get(0).getUsername();
+        // Ventas de los 6 días anteriores para que la gráfica tenga forma
+        String[][] cestas = {
+            {"P-001:2", "P-005:1", "P-009:3"}, {"P-013:4", "P-009:4"}, {"P-016:2", "P-018:1", "P-020:2"},
+            {"P-012:6", "P-013:2"}, {"P-004:2", "P-001:3", "P-007:1"}, {"P-021:1", "P-010:4", "P-015:10"}
         };
-        for (int i = 0; i < 5; i++) {
-            LocalDateTime fecha = LocalDateTime.now().minusDays(4 - i);
-            Venta v = new Venta("V-100" + i, fecha.format(FMT), vends[i]);
-            String pid = itemsDemo[i][0];
-            int cant = Integer.parseInt(itemsDemo[i][1]);
-            Producto pr = buscarProducto(pid);
-            if (pr != null) v.agregarItem(new Venta.Item(pid, pr.getNombre(), cant, pr.getPrecioVenta(), pr.getCostoProveedor()));
+        for (int i = 0; i < cestas.length; i++) {
+            Venta v = new Venta("V-10" + i, LocalDateTime.now().minusDays(6 - i).format(FMT), cajero);
+            for (String linea : cestas[i]) {
+                String[] x = linea.split(":");
+                Producto pr = buscarProducto(x[0]);
+                v.agregarItem(new Venta.Item(pr.getId(), pr.getNombre(), Integer.parseInt(x[1]), pr.getPrecioVenta(), pr.getCostoProveedor()));
+            }
+            if (i == 4) { // una venta fiada, para que se vea cómo funciona
+                v.setTipoPago("CREDITO");
+                v.setClienteId("C-001");
+                clientes.get(0).setDeuda(v.getTotal());
+            }
             ventas.add(v);
         }
     }
@@ -374,33 +393,57 @@ public class GestorDatos {
      * F2: venta atómica y sincronizada (2 cajas no descuadran).
      * Relee precio/costo de Producto (no confía en el cliente) y registra kardex.
      */
-    public synchronized ResultadoVenta vender(String vendedor, List<Venta.Item> solicitud) {
+    public ResultadoVenta vender(String vendedor, List<Venta.Item> solicitud) {
+        return vender(vendedor, solicitud, "CONTADO", "", 0);
+    }
+
+    public ResultadoVenta vender(String vendedor, List<Venta.Item> solicitud, String tipoPago, String clienteId) {
+        return vender(vendedor, solicitud, tipoPago, clienteId, 0);
+    }
+
+    /** recibido: efectivo que entregó el cliente (0 si no aplica). */
+    public synchronized ResultadoVenta vender(String vendedor, List<Venta.Item> solicitud, String tipoPago,
+                                              String clienteId, double recibido) {
+        Cliente fiado = "CREDITO".equals(tipoPago) ? buscarCliente(clienteId) : null;
+        if ("CREDITO".equals(tipoPago) && fiado == null)
+            return new ResultadoVenta(false, "Elige un cliente para fiado.", null, productosStockBajo());
         if (solicitud == null || solicitud.isEmpty())
             return new ResultadoVenta(false, "Carrito vacío.", null, productosStockBajo());
         // 1) validar todo antes de tocar stock
         for (Venta.Item s : solicitud) {
             Producto p = buscarProducto(s.productoId);
-            if (p == null) return new ResultadoVenta(false, "Producto no existe: " + s.productoId, null, productosStockBajo());
+            if (p == null) return new ResultadoVenta(false, "Un producto del carrito ya no existe.", null, productosStockBajo());
             if (s.cantidad <= 0) return new ResultadoVenta(false, "Cantidad inválida en " + p.getNombre(), null, productosStockBajo());
-            if (s.cantidad > p.getStock())
-                return new ResultadoVenta(false, "Stock insuficiente: " + p.getNombre() + " (hay " + p.getStock() + ")", null, productosStockBajo());
+            int pedido = solicitud.stream().filter(x -> x.productoId.equals(s.productoId)).mapToInt(x -> x.cantidad).sum();
+            if (pedido > p.getStock())
+                return new ResultadoVenta(false, "Solo quedan " + p.getStock() + " de " + p.getNombre() + ".", null, productosStockBajo());
         }
         // 2) aplicar
         Venta v = new Venta(nuevoId("V"), ahora(), vendedor);
         v.setFolio(siguienteFolio());
+        v.setTipoPago(tipoPago);
+        v.setRecibido(v.esEfectivo() ? recibido : 0);
+        TurnoCaja turno = turnoAbierto(vendedor);
+        if (turno != null) v.setTurnoId(turno.getId());
+        List<Producto> alertas = new ArrayList<>(); // solo lo que esta venta dejó bajo
         for (Venta.Item s : solicitud) {
             Producto p = buscarProducto(s.productoId);
             int antes = p.getStock();
             p.setStock(antes - s.cantidad);
             v.agregarItem(new Venta.Item(p.getId(), p.getNombre(), s.cantidad, p.getPrecioVenta(), p.getCostoProveedor()));
+            if (p.stockBajo() && !alertas.contains(p)) alertas.add(p);
             registrarMovimiento(p.getId(), MovimientoInventario.Tipo.VENTA, s.cantidad, antes, p.getStock(), "Venta " + v.getId());
+        }
+        if (fiado != null) {
+            v.setClienteId(fiado.getId());
+            fiado.setDeuda(fiado.getDeuda() + v.getTotal());
         }
         ventas.add(v);
         guardarTodo();
+        if (fiado != null) Bitacora.registrar("Fiado " + v.getFolio() + " a " + fiado.getNombre() + " " + Dinero.fmt(v.getTotal()));
         Bitacora.registrar("Venta " + v.getId() + " por " + vendedor + " total $" + String.format("%.2f", v.getTotal())
                 + " ganancia $" + String.format("%.2f", v.getGanancia()));
         Auditoria.registrar(vendedor, "VENTAS", "VENDER", v.getFolio() + " total $" + String.format("%.2f", v.getTotal()));
-        List<Producto> alertas = productosStockBajo();
         for (Producto p : alertas) PushService.encolarAlertaStock(p.getNombre(), p.getStock(), p.getStockMin());
         return new ResultadoVenta(true, "Venta " + v.getId() + " cobrada.", v, alertas);
     }
@@ -416,7 +459,7 @@ public class GestorDatos {
         if (v == null) return new ResultadoVenta(false, "Folio no existe.", null, productosStockBajo());
         if (v.isCancelada()) return new ResultadoVenta(false, "Ya estaba cancelada.", v, productosStockBajo());
         if (motivo == null || motivo.trim().length() < 3)
-            return new ResultadoVenta(false, "Motivo mínimo 3 letras.", null, productosStockBajo());
+            return new ResultadoVenta(false, "Escribe el motivo (al menos 3 letras).", null, productosStockBajo());
         for (Venta.Item it : v.getItems()) {
             Producto p = buscarProducto(it.productoId);
             if (p == null) continue;
@@ -438,11 +481,17 @@ public class GestorDatos {
                 }
             }
         }
+        // Si el efectivo se cobró en otro turno, el dinero sale de la caja de quien cancela.
+        TurnoCaja turno = turnoAbierto(vendedor);
+        if (v.esEfectivo() && turno != null && !perteneceA(v, turno)) {
+            pagos.add(new Pago(nuevoId("PG"), ahora(), "", Pago.Tipo.DEVOLUCION, v.getTotal(), vendedor,
+                    turno.getId(), "Devolución " + v.getFolio()));
+        }
         v.anular(motivo.trim());
         guardarTodo();
         Bitacora.registrar("Anulada " + v.getFolio() + " por " + vendedor + " (" + motivo.trim() + ")");
         Auditoria.registrar(vendedor, "VENTAS", "ANULAR", v.getFolio() + " (" + motivo.trim() + ")");
-        return new ResultadoVenta(true, "Anulado " + v.getFolio() + ". Stock devuelto.", v, productosStockBajo());
+        return new ResultadoVenta(true, "Venta cancelada. Los productos volvieron al inventario.", v, productosStockBajo());
     }
 
     /** F8: folio consecutivo por día T-YYYYMMDD-#### (SAT-friendly). */
@@ -478,36 +527,41 @@ public class GestorDatos {
     }
 
     // ===== F3: fiado + turnos + compras =====
-    public synchronized ResultadoVenta vender(String vendedor, List<Venta.Item> solicitud, String tipoPago, String clienteId) {
-        if ("CREDITO".equals(tipoPago)) {
-            Cliente c = buscarCliente(clienteId);
-            if (c == null) return new ResultadoVenta(false, "Elige un cliente para fiado.", null, productosStockBajo());
-        }
-        ResultadoVenta r = vender(vendedor, solicitud);
-        if (r.ok && "CREDITO".equals(tipoPago)) {
-            r.venta.setTipoPago("CREDITO");
-            r.venta.setClienteId(clienteId);
-            Cliente c = buscarCliente(clienteId);
-            c.setDeuda(c.getDeuda() + r.venta.getTotal());
-            guardarTodo();
-            Bitacora.registrar("Fiado " + r.venta.getId() + " a " + c.getNombre() + " $" + String.format("%.2f", r.venta.getTotal()));
-        }
-        return r;
-    }
-
     public Cliente buscarCliente(String id) {
         for (Cliente c : clientes) if (c.getId().equals(id)) return c;
         return null;
     }
 
-    public synchronized boolean abonarDeuda(String clienteId, double monto) {
+    public boolean abonarDeuda(String clienteId, double monto) {
+        dominio.Usuario u = servicio.Sesion.getActual();
+        return abonarDeuda(clienteId, monto, u == null ? "caja" : u.getUsername());
+    }
+
+    /** El cliente paga parte o todo lo que debe; el efectivo entra al turno abierto del cajero. */
+    public synchronized boolean abonarDeuda(String clienteId, double monto, String cajero) {
         Cliente c = buscarCliente(clienteId);
-        if (c == null || monto <= 0 || monto > c.getDeuda()) return false;
+        if (c == null || !(monto > 0) || monto > c.getDeuda() + 0.005) return false;
         c.setDeuda(c.getDeuda() - monto);
-        guardarTodo();
-        Bitacora.registrar("Abono $" + String.format("%.2f", monto) + " de " + c.getNombre());
-        Auditoria.registrar("caja", "FIADO", "ABONO", c.getNombre() + " $" + String.format("%.2f", monto));
+        anotarPago(c, Pago.Tipo.ABONO, monto, cajero, "Abono");
         return true;
+    }
+
+    /** Anota una deuda que no viene de una venta (por ejemplo, del cuaderno viejo). */
+    public synchronized boolean cargarDeuda(String clienteId, double monto, String cajero, String nota) {
+        Cliente c = buscarCliente(clienteId);
+        if (c == null || !(monto > 0)) return false;
+        c.setDeuda(c.getDeuda() + monto);
+        anotarPago(c, Pago.Tipo.CARGO, monto, cajero, nota == null || nota.isBlank() ? "Deuda anotada" : nota.trim());
+        return true;
+    }
+
+    private void anotarPago(Cliente c, Pago.Tipo tipo, double monto, String cajero, String nota) {
+        TurnoCaja t = turnoAbierto(cajero);
+        pagos.add(new Pago(nuevoId("PG"), ahora(), c.getId(), tipo, monto, cajero, t == null ? "" : t.getId(), nota));
+        guardarTodo();
+        String verbo = tipo == Pago.Tipo.ABONO ? "Abono" : "Deuda anotada";
+        Bitacora.registrar(verbo + " de " + c.getNombre() + ": " + Dinero.fmt(monto));
+        Auditoria.registrar(cajero, "FIADO", tipo.name(), c.getNombre() + " " + Dinero.fmt(monto));
     }
 
     public double deudasTotales() {
@@ -516,10 +570,13 @@ public class GestorDatos {
         return s;
     }
 
-    public synchronized TurnoCaja abrirTurno(String vendedor) {
+    public TurnoCaja abrirTurno(String vendedor) { return abrirTurno(vendedor, 0); }
+
+    public synchronized TurnoCaja abrirTurno(String vendedor, double fondoInicial) {
         TurnoCaja abierto = turnoAbierto(vendedor);
         if (abierto != null) return abierto;
         TurnoCaja t = new TurnoCaja(nuevoId("T"), vendedor, ahora());
+        t.setFondoInicial(Math.max(0, fondoInicial));
         turnos.add(t);
         guardarTodo();
         Bitacora.registrar("Turno abierto " + t.getId() + " por " + vendedor);
@@ -535,23 +592,72 @@ public class GestorDatos {
         return null;
     }
 
-    public synchronized TurnoCaja cerrarTurno(String vendedor) {
+    /** Las ventas anteriores a la versión con turnos ligados se reconocen por fecha. */
+    private boolean perteneceA(Venta v, TurnoCaja t) {
+        if (!v.getTurnoId().isEmpty()) return v.getTurnoId().equals(t.getId());
+        return v.getVendedor().equals(t.getVendedor()) && v.getFecha().compareTo(t.getApertura()) >= 0
+                && (t.abierto() || v.getFecha().compareTo(t.getCierre()) <= 0);
+    }
+
+    /** Arqueo de un turno: qué se vendió, cómo se pagó y cuánto efectivo debería haber. */
+    public record ResumenTurno(int numVentas, double ventas, double ganancia, double efectivo, double tarjeta,
+                               double fiado, double abonos, double devoluciones, double esperado) {}
+
+    public synchronized ResumenTurno resumenTurno(TurnoCaja t) {
+        int n = 0;
+        double total = 0, ganancia = 0, efectivo = 0, tarjeta = 0, fiado = 0, abonos = 0, devoluciones = 0;
+        for (Venta v : ventas) {
+            if (!perteneceA(v, t)) continue;
+            if (v.isCancelada()) {
+                // Se cobró aquí y se devolvió en otro turno: ese efectivo sí entró a esta caja.
+                boolean devueltaDespues = v.esEfectivo() && pagos.stream().anyMatch(p -> p.getTipo() == Pago.Tipo.DEVOLUCION
+                        && p.getNota().endsWith(v.getFolio()) && !p.getTurnoId().equals(t.getId()));
+                if (devueltaDespues) efectivo += v.getTotal();
+                continue;
+            }
+            n++;
+            total += v.getTotal();
+            ganancia += v.getGanancia();
+            if (v.esCredito()) fiado += v.getTotal();
+            else if (v.esEfectivo()) efectivo += v.getTotal();
+            else tarjeta += v.getTotal();
+        }
+        for (Pago p : pagos) {
+            if (!p.getTurnoId().equals(t.getId())) continue;
+            if (p.getTipo() == Pago.Tipo.ABONO) abonos += p.getMonto();
+            if (p.getTipo() == Pago.Tipo.DEVOLUCION) devoluciones += p.getMonto();
+        }
+        return new ResumenTurno(n, total, ganancia, efectivo, tarjeta, fiado, abonos, devoluciones,
+                t.getFondoInicial() + efectivo + abonos - devoluciones);
+    }
+
+    public TurnoCaja cerrarTurno(String vendedor) {
+        TurnoCaja t = turnoAbierto(vendedor);
+        return t == null ? null : cerrarTurno(vendedor, resumenTurno(t).esperado());
+    }
+
+    public synchronized TurnoCaja cerrarTurno(String vendedor, double efectivoContado) {
         TurnoCaja t = turnoAbierto(vendedor);
         if (t == null) return null;
-        double tv = 0, tg = 0;
-        for (Venta v : ventas) {
-            if (v.isCancelada()) continue;
-            if (v.getVendedor().equals(vendedor) && v.getFecha().compareTo(t.getApertura()) >= 0) {
-                tv += v.getTotal(); tg += v.getGanancia();
-            }
-        }
-        t.setTotalVentas(tv);
-        t.setTotalGanancia(tg);
+        ResumenTurno r = resumenTurno(t);
+        t.setTotalVentas(r.ventas());
+        t.setTotalGanancia(r.ganancia());
+        t.setEfectivoEsperado(r.esperado());
+        t.setEfectivoContado(efectivoContado);
         t.setCierre(ahora());
         guardarTodo();
-        Bitacora.registrar("Turno cerrado " + t.getId() + " ventas $" + String.format("%.2f", tv));
-        Auditoria.registrar(vendedor, "CAJA", "CERRAR_TURNO", t.getId() + " $" + String.format("%.2f", tv));
+        Bitacora.registrar("Turno cerrado " + t.getId() + " ventas " + Dinero.fmt(r.ventas()));
+        Auditoria.registrar(vendedor, "CAJA", "CERRAR_TURNO", t.getId() + " ventas " + Dinero.fmt(r.ventas())
+                + " diferencia " + Dinero.fmt(t.getDiferencia()));
         return t;
+    }
+
+    /** Cambia el stock a mano (conteo físico) y lo deja en el historial del producto. */
+    public synchronized void ajustarStock(Producto p, int nuevo, String motivo) {
+        int antes = p.getStock();
+        if (antes == nuevo) return;
+        p.setStock(nuevo);
+        registrarMovimiento(p.getId(), MovimientoInventario.Tipo.AJUSTE, Math.abs(nuevo - antes), antes, nuevo, motivo);
     }
 
     /** F3: factura proveedor con vencimiento; al recibir sube stock + kardex. */
@@ -642,7 +748,7 @@ public class GestorDatos {
         for (Map.Entry<String, double[]> e : m.entrySet()) {
             double[] a = e.getValue();
             r.add(new String[]{e.getKey(), nombres.get(e.getKey()),
-                    String.valueOf((int) a[0]), String.format("%.2f", a[1]), String.format("%.2f", a[2])});
+                    String.valueOf((int) a[0]), Dinero.plano(a[1]), Dinero.plano(a[2])});
         }
         r.sort((x, y) -> Double.compare(Double.parseDouble(y[4]), Double.parseDouble(x[4])));
         return r;
@@ -668,20 +774,20 @@ public class GestorDatos {
                 nombres.putIfAbsent(it.productoId, it.nombre);
             }
         }
-        StringBuilder sb = new StringBuilder("📊 REPORTE " + hoy + "\n--------------------------\n");
-        sb.append("Ventas: ").append(n).append("  Anuladas: ").append(anul).append("\n");
-        sb.append("TOTAL: $").append(String.format("%.2f", tv)).append("\n");
-        sb.append("GANANCIA: $").append(String.format("%.2f", tg)).append("\n");
-        sb.append("--------------------------\nPOR CAJA:\n");
+        StringBuilder sb = new StringBuilder("REPORTE DEL DÍA " + hoy + "\n--------------------------------\n");
+        sb.append("Ventas: ").append(n).append("   Canceladas: ").append(anul).append("\n");
+        sb.append("TOTAL: ").append(Dinero.fmt(tv)).append("\n");
+        sb.append("GANANCIA: ").append(Dinero.fmt(tg)).append("\n");
+        sb.append("--------------------------------\nPOR CAJERO\n");
         if (porCaja.isEmpty()) sb.append("(sin ventas)\n");
         for (Map.Entry<String, double[]> e : porCaja.entrySet()) {
-            sb.append(String.format("%s: %d x $%.2f / g $%.2f\n", e.getKey(),
-                    (int) e.getValue()[2], e.getValue()[0], e.getValue()[1]));
+            sb.append(e.getKey()).append(": ").append((int) e.getValue()[2]).append(" ventas, ")
+                    .append(Dinero.fmt(e.getValue()[0])).append("\n");
         }
-        sb.append("--------------------------\nTOP (uds):\n");
+        sb.append("--------------------------------\nLO MÁS VENDIDO\n");
         top.entrySet().stream().sorted((a, b) -> Integer.compare(b.getValue()[0], a.getValue()[0])).limit(5)
-                .forEach(e -> sb.append(String.format("%s x%d\n", nombres.get(e.getKey()), e.getValue()[0])));
-        sb.append("--------------------------\nDeuda total: $").append(String.format("%.2f", deudasTotales()));
+                .forEach(e -> sb.append(e.getValue()[0]).append(" x ").append(nombres.get(e.getKey())).append("\n"));
+        sb.append("--------------------------------\nTe deben en total: ").append(Dinero.fmt(deudasTotales()));
         return sb.toString();
     }
 

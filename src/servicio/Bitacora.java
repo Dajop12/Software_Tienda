@@ -25,7 +25,13 @@ public class Bitacora {
         return new ArrayList<>(entradas.subList(desde, entradas.size()));
     }
 
-    public static synchronized List<String> todas() {
-        return new ArrayList<>(entradas);
+    /** Últimas n líneas del archivo: incluye días anteriores, no solo esta sesión. */
+    public static synchronized List<String> historial(int n) {
+        try {
+            List<String> todas = java.nio.file.Files.readAllLines(java.nio.file.Paths.get("data/bitacora.log"));
+            return new ArrayList<>(todas.subList(Math.max(0, todas.size() - n), todas.size()));
+        } catch (Exception e) {
+            return ultimas(n);
+        }
     }
 }

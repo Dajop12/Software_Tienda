@@ -20,9 +20,10 @@ public class Cliente implements Serializable {
     public String getNombre() { return nombre; }
     public void setNombre(String n) { this.nombre = n; }
     public String getTelefono() { return telefono; }
+    public void setTelefono(String t) { this.telefono = t == null ? "" : t; }
     public double getDeuda() { return deuda; }
     public void setDeuda(double d) { this.deuda = Math.max(0, d); }
 
     @Override
-    public String toString() { return nombre + (deuda > 0 ? " (debe $" + String.format("%.2f", deuda) + ")" : ""); }
+    public String toString() { return nombre; }
 }

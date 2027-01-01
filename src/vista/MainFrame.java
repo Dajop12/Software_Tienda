@@ -2,284 +2,222 @@ package vista;
 
 import datos.GestorDatos;
 import dominio.Usuario;
-import servicio.Bitacora;
-import javax.swing.*;
 import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import javax.swing.*;
+import servicio.BackupService;
+import servicio.Bitacora;
+import servicio.ConfigTienda;
+import servicio.PushService;
+import servicio.Sesion;
+import vista.componentes.*;
+import vista.dialogos.ClaveDialogo;
+import vista.pantallas.*;
 
-/**
- * Ventana principal con sidebar + CardLayout.
- */
+/** Ventana principal: menú a la izquierda y la sección elegida a la derecha. */
 public class MainFrame extends JFrame {
     private final Usuario usuario;
-    private final CardLayout cards = new CardLayout();
-    private final JPanel centro = new JPanel(cards);
-    private final JLabel lblTitulo = new JLabel();
-    private final JLabel lblSub = new JLabel();
-    private final JLabel lblReloj = new JLabel();
-    private final JLabel lblStatus = new JLabel();
-    private final Map<String, JButton> nav = new LinkedHashMap<>();
-    private final Map<String, String> titulos = Map.of(
-            "DASH", "Dashboard", "PROD", "Productos", "VENT", "Punto de venta",
-            "USER", "Usuarios", "CONF", "Configuración", "CLIE", "Clientes y Fiados");
-    private final Map<String, String> subtitulos = Map.of(
-            "DASH", "Resumen del negocio en tiempo real",
-            "PROD", "Inventario, precios y stock",
-            "VENT", "Cobra rápido y descuenta stock solo",
-            "USER", "Roles y acceso (solo ADMIN)",
-            "CONF", "Respaldo, exportación y bitácora",
-            "CLIE", "Control de créditos y cuentas por cobrar");
-
-    private DashboardPanel dashboard;
-    private ProductosPanel productos;
-    private VentasPanel ventas;
-    private UsuariosPanel usuarios;
-    private ConfigPanel config;
-    private ClientesPanel clientes;
+    private final CardLayout cartas = new CardLayout();
+    private final JPanel centro = new JPanel(cartas);
+    private final Map<String, Pantalla> pantallas = new LinkedHashMap<>();
+    private final Map<String, BotonMenu> menu = new LinkedHashMap<>();
+    private String actual = "INICIO";
 
     public MainFrame(Usuario usuario) {
-        super("Super App — " + usuario.getNombre());
+        super(ConfigTienda.nombre());
         this.usuario = usuario;
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setSize(1150, 700);
-        setMinimumSize(new Dimension(1000, 620));
+        setIconImage(Marca.icono());
+        setMinimumSize(new Dimension(1000, 640));
+        setSize(1280, 800);
         setLocationRelativeTo(null);
-        setLayout(new BorderLayout());
 
-        add(sidebar(), BorderLayout.WEST);
-        add(topbar(), BorderLayout.NORTH);
-
+        Ui.Columna lat = new Ui.Columna();
+        agregar(lat, "INICIO", "Inicio", "house", new InicioPantalla(this));
+        if (usuario.puedeVender()) agregar(lat, "VENDER", "Vender", "shopping-cart", new VenderPantalla(this));
+        agregar(lat, "PRODUCTOS", "Productos", "package", new ProductosPantalla(this));
+        if (usuario.puedeVender()) agregar(lat, "CLIENTES", "Clientes", "hand-coins", new ClientesPantalla(this));
+        agregar(lat, "VENTAS", "Ventas", "receipt", new VentasPantalla(this));
+        if (usuario.esAdmin()) {
+            agregar(lat, "EQUIPO", "Equipo", "users", new EquipoPantalla(this));
+            agregar(lat, "AJUSTES", "Ajustes", "settings", new AjustesPantalla(this));
+        }
         centro.setBackground(Tema.FONDO);
-        dashboard = new DashboardPanel();
-        productos = new ProductosPanel();
-        ventas = new VentasPanel(usuario);
-        usuarios = new UsuariosPanel(usuario);
-        config = new ConfigPanel(this);
-        clientes = new ClientesPanel();
+        JPanel raiz = new JPanel(new BorderLayout());
+        raiz.add(lateral(lat), BorderLayout.WEST);
+        raiz.add(centro, BorderLayout.CENTER);
+        setContentPane(raiz);
 
-        centro.add(dashboard, "DASH");
-        centro.add(productos, "PROD");
-        centro.add(ventas, "VENT");
-        centro.add(usuarios, "USER");
-        centro.add(config, "CONF");
-        centro.add(clientes, "CLIE");
-        add(centro, BorderLayout.CENTER);
-        add(statusbar(), BorderLayout.SOUTH);
-
-        instalarAtajos();
-        mostrar("DASH");
-        Bitacora.registrar("Entró al sistema: " + usuario.getUsername());
-        // F2: alerta inmediata al jefe/local si hay quiebres pendientes
-        int bajos = GestorDatos.getInstancia().productosStockBajo().size();
-        if (bajos > 0) {
-            Toast.error(this, "⚠ " + bajos + " producto(s) con stock bajo. Revisa Productos.");
-        }
-        // F11: vencen en 7 días o ya vencidos
-        int venc = GestorDatos.getInstancia().proximosAVencer(7).size();
-        if (venc > 0) {
-            Toast.error(this, "⏳ " + venc + " producto(s) vencen ≤7d o vencidos. Revisa Productos.");
-        }
-        // F12: push caducidad 1 vez/día (llega a FCM si hay key)
-        servicio.PushService.alertarVencimientos(GestorDatos.getInstancia().proximosAVencer(7));
-
-        // reloj cada segundo
-        Timer t = new Timer(1000, e -> lblReloj.setText(
-                LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"))));
-        t.start();
+        int i = 1;
+        for (String k : menu.keySet()) Ui.tecla(getRootPane(), "control " + i++, () -> mostrar(k));
+        mostrar("INICIO");
     }
 
-    private JPanel sidebar() {
-        JPanel s = new JPanel();
-        s.setBackground(Tema.PANEL);
-        s.setPreferredSize(new Dimension(224, 0));
-        s.setLayout(new BoxLayout(s, BoxLayout.Y_AXIS));
-        s.setBorder(BorderFactory.createEmptyBorder(18, 12, 18, 12));
+    /** Tareas de una sola vez al entrar; no se repiten al cambiar el tema. */
+    public void alEntrar() {
+        Bitacora.registrar("Entró al sistema: " + usuario.getUsername());
+        new Thread(() -> {
+            BackupService.copiaDiaria();
+            PushService.alertarVencimientos(GestorDatos.getInstancia().proximosAVencer(7));
+        }, "tareas-del-dia").start();
+    }
 
-        // Marca
-        JLabel logo = new JLabel("◉ Super App");
-        logo.setFont(Tema.fuente(Font.BOLD, 18));
-        logo.setForeground(Color.WHITE);
-        logo.setAlignmentX(Component.LEFT_ALIGNMENT);
-        s.add(logo);
-        JLabel tag = new JLabel("ENTERPRISE • v2.0");
-        tag.setFont(Tema.fuente(Font.BOLD, 10));
-        tag.setForeground(Tema.ACENTO);
-        tag.setAlignmentX(Component.LEFT_ALIGNMENT);
-        s.add(tag);
-        s.add(Box.createVerticalStrut(14));
+    private void agregar(Ui.Columna lat, String clave, String nombre, String icono, Pantalla p) {
+        pantallas.put(clave, p);
+        centro.add(p, clave);
+        BotonMenu b = new BotonMenu(nombre, icono);
+        b.setToolTipText(nombre + " (Ctrl+" + (menu.size() + 1) + ")");
+        b.addActionListener(e -> mostrar(clave));
+        menu.put(clave, b);
+        lat.mas(b, menu.size() == 1 ? 0 : 4);
+    }
 
-        // Tarjeta de usuario: avatar + nombre + badge de rol
-        JPanel userCard = new JPanel(new BorderLayout(10, 0));
-        userCard.setBackground(Tema.TARJETA);
-        userCard.setBorder(BorderFactory.createCompoundBorder(
-                new Tema.RoundedBorder(Tema.BORDE, 12, 1),
-                BorderFactory.createEmptyBorder(10, 10, 10, 10)));
-        userCard.setMaximumSize(new Dimension(Short.MAX_VALUE, 62));
-        userCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        userCard.add(Tema.avatar(usuario.getNombre()), BorderLayout.WEST);
-        JPanel utxt = new JPanel(new GridLayout(2, 1, 0, 1));
-        utxt.setOpaque(false);
-        JLabel un = new JLabel(truncar(usuario.getNombre(), 18));
-        un.setFont(Tema.fuente(Font.BOLD, 12));
-        un.setForeground(Color.WHITE);
-        un.setToolTipText(usuario.getNombre() + " • " + usuario.getUsername());
-        utxt.add(un);
-        JPanel badgeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        badgeRow.setOpaque(false);
-        Color rolFg = usuario.esAdmin() ? Tema.VERDE : ("VENDEDOR".equals(usuario.getRol()) ? Tema.ACENTO : Tema.TEXTO_SEC);
-        Color rolBg = usuario.esAdmin() ? Tema.VERDE_BG : ("VENDEDOR".equals(usuario.getRol()) ? Tema.INFO_BG : new Color(160, 168, 186, 28));
-        badgeRow.add(Tema.badge(usuario.getRol(), rolFg, rolBg));
-        utxt.add(badgeRow);
-        userCard.add(utxt, BorderLayout.CENTER);
-        s.add(userCard);
-        s.add(Box.createVerticalStrut(16));
+    private JPanel lateral(JPanel botones) {
+        JPanel s = new JPanel(new BorderLayout());
+        s.setBackground(Tema.MARCA);
+        s.setPreferredSize(new Dimension(216, 0));
+        Ui.Columna cab = new Ui.Columna();
+        cab.mas(new Toldo(27, 34), 0);
+        JLabel n = Ui.etiqueta("<html><div style='width:138px'>" + Ui.escapar(ConfigTienda.nombre()) + "</div></html>", Tema.negrita(20), Color.WHITE);
+        n.setBorder(Ui.margen(18, 18, 20));
+        cab.mas(n, 0);
+        s.add(cab, BorderLayout.NORTH);
+        JPanel medio = Ui.limpio(new BorderLayout());
+        medio.setBorder(Ui.margen(0, 12, 0));
+        medio.add(botones, BorderLayout.NORTH);
+        s.add(medio, BorderLayout.CENTER);
 
-        JLabel menu = new JLabel("MENÚ");
-        menu.setFont(Tema.fuente(Font.BOLD, 10));
-        menu.setForeground(Tema.TEXTO_SEC);
-        menu.setAlignmentX(Component.LEFT_ALIGNMENT);
-        s.add(menu);
-        s.add(Box.createVerticalStrut(6));
-
-        agregarNav(s, "DASH", "📊  Dashboard", "Ver resumen (Ctrl+1)");
-        agregarNav(s, "PROD", "📦  Productos", "Gestionar inventario (Ctrl+2)");
-        agregarNav(s, "VENT", "🛒  Punto de venta", "Cobrar (Ctrl+3)");
-        agregarNav(s, "CLIE", "👥  Clientes", "Control de fiados (Ctrl+4)");
-        agregarNav(s, "USER", "👥  Usuarios", "Solo ADMIN (Ctrl+5)");
-        agregarNav(s, "CONF", "⚙️  Configuración", "Respaldo y bitácora (Ctrl+6)");
-        s.add(Box.createVerticalGlue());
-
-        JButton salir = new JButton("⏻  Cerrar sesión");
-        Tema.botonSecundario(salir);
-        salir.setToolTipText("Volver al login");
-        salir.setAlignmentX(Component.LEFT_ALIGNMENT);
-        salir.addActionListener(e -> {
-            Bitacora.registrar("Salió: " + usuario.getUsername());
-            servicio.Sesion.limpiar();
-            dispose();
-            new LoginFrame().setVisible(true);
-        });
-        s.add(salir);
+        Ui.Columna pie = new Ui.Columna();
+        pie.setBorder(Ui.margen(0, 12, 14));
+        JPanel quien = Ui.limpio(new BorderLayout(10, 0));
+        quien.setBorder(Ui.margen(0, 8, 8));
+        quien.add(Ui.inicial(usuario.getNombre(), 36), BorderLayout.WEST);
+        JPanel t = Ui.limpio(new GridLayout(2, 1));
+        t.add(Ui.etiqueta(usuario.getNombre(), Tema.negrita(15), Color.WHITE));
+        t.add(Ui.etiqueta(EquipoPantalla.papel(usuario.getRol())[1], Tema.fuente(13), Tema.MARCA_TXT));
+        quien.add(t, BorderLayout.CENTER);
+        pie.mas(quien, 0);
+        BotonMenu clave = new BotonMenu("Mi contraseña", "key-round"), tema = new BotonMenu(Tema.esOscuro() ? "Modo claro" : "Modo oscuro", Tema.esOscuro() ? "sun" : "moon"),
+                salir = new BotonMenu("Salir", "log-out");
+        clave.addActionListener(e -> { if (ClaveDialogo.propia(this, usuario)) Toast.exito(this, "Contraseña actualizada."); });
+        tema.addActionListener(e -> cambiarTema(!Tema.esOscuro()));
+        salir.addActionListener(e -> salir());
+        for (BotonMenu b : new BotonMenu[]{clave, tema, salir}) { b.compacto(); pie.mas(b, 0); }
+        s.add(pie, BorderLayout.SOUTH);
         return s;
     }
 
-    private void agregarNav(JPanel s, String clave, String texto, String tip) {
-        JButton b = new JButton(texto);
-        Tema.botonSidebar(b, false);
-        b.setToolTipText(tip);
-        b.setAlignmentX(Component.LEFT_ALIGNMENT);
-        b.setMaximumSize(new Dimension(Short.MAX_VALUE, 44));
-        b.addActionListener(e -> {
-            if (clave.equals("USER") && !usuario.esAdmin()) {
-                Toast.error(this, "Sin permiso. Requiere rol ADMIN (tienes " + usuario.getRol() + ").");
-                return;
-            }
-            mostrar(clave);
-        });
-        nav.put(clave, b);
-        s.add(Box.createVerticalStrut(6));
-        s.add(b);
+    private void salir() {
+        String aviso = GestorDatos.getInstancia().turnoAbierto(usuario.getUsername()) != null
+                ? "Tu caja sigue abierta. Puedes salir y cerrarla después." : "Podrás volver a entrar con tu contraseña.";
+        if (Dialogo.confirmar(this, "¿Salir?", aviso, "Salir")) cerrarSesion(null);
     }
 
-    private JPanel topbar() {
-        JPanel t = new JPanel(new BorderLayout(12, 0));
-        t.setBackground(Tema.PANEL);
-        t.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Tema.BORDE),
-                BorderFactory.createEmptyBorder(10, 20, 10, 20)));
-        JPanel tit = new JPanel(new GridLayout(2, 1, 0, 0));
-        tit.setOpaque(false);
-        lblTitulo.setFont(Tema.fuente(Font.BOLD, 18));
-        lblTitulo.setForeground(Color.WHITE);
-        lblSub.setFont(Tema.fuente(Font.PLAIN, 12));
-        lblSub.setForeground(Tema.TEXTO_SEC);
-        tit.add(lblTitulo); tit.add(lblSub);
-        lblReloj.setFont(Tema.fuenteMono(Font.PLAIN, 12));
-        lblReloj.setForeground(Tema.TEXTO_SEC);
-        lblReloj.setHorizontalAlignment(SwingConstants.RIGHT);
-        t.add(tit, BorderLayout.WEST);
-        t.add(lblReloj, BorderLayout.EAST);
-        return t;
+    public void cerrarSesion(String mensaje) {
+        Bitacora.registrar("Salió: " + usuario.getUsername());
+        Sesion.limpiar();
+        LoginFrame l = new LoginFrame();
+        l.setVisible(true);
+        dispose();
+        if (mensaje != null) Toast.exito(l, mensaje);
     }
 
-    private JPanel statusbar() {
-        JPanel st = new JPanel(new BorderLayout());
-        st.setBackground(Tema.PANEL);
-        st.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, Tema.BORDE),
-                BorderFactory.createEmptyBorder(6, 18, 6, 18)));
-        lblStatus.setFont(Tema.fuente(Font.PLAIN, 11));
-        lblStatus.setForeground(Tema.TEXTO_SEC);
-        JLabel local = new JLabel("● Local");
-        local.setFont(Tema.fuente(Font.BOLD, 11));
-        local.setForeground(Tema.VERDE);
-        local.setToolTipText("Datos guardados en carpeta data/");
-        st.add(lblStatus, BorderLayout.WEST);
-        st.add(local, BorderLayout.EAST);
-        return st;
+    public void cambiarTema(boolean oscuro) {
+        ConfigTienda.set("tema", oscuro ? "oscuro" : "claro");
+        ConfigTienda.guardar();
+        Tema.aplicar(oscuro);
+        reconstruir(actual, null);
     }
 
-    /** Atajos Ctrl+1..5: navegación sin mouse (estándar enterprise). */
-    private void instalarAtajos() {
-        String[] claves = {"DASH", "PROD", "VENT", "CLIE", "USER", "CONF"};
-        for (int i = 0; i < claves.length; i++) {
-            final String c = claves[i];
-            getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                    .put(KeyStroke.getKeyStroke("control " + (i + 1)), "nav-" + c);
-            getRootPane().getActionMap().put("nav-" + c, new AbstractAction() {
-                @Override public void actionPerformed(ActionEvent e) {
-                    if (c.equals("USER") && !usuario.esAdmin()) {
-                        Toast.error(MainFrame.this, "Solo ADMIN puede gestionar usuarios.");
-                        return;
-                    }
-                    mostrar(c);
-                }
-            });
-        }
+    /** Vuelve a crear la ventana en el mismo lugar para tomar nombre, moneda o colores nuevos. */
+    public void reconstruir(String seccion, String mensaje) {
+        MainFrame m = new MainFrame(usuario);
+        m.setBounds(getBounds());
+        m.setExtendedState(getExtendedState());
+        m.mostrar(seccion);
+        m.setVisible(true);
+        dispose();
+        if (mensaje != null) SwingUtilities.invokeLater(() -> Toast.exito(m, mensaje));
     }
 
-    private static String truncar(String s, int n) {
-        return s.length() <= n ? s : s.substring(0, n - 1) + "…";
-    }
-
-    /** Cambia de sección y refresca datos. */
     public void mostrar(String clave) {
-        for (Map.Entry<String, JButton> e : nav.entrySet()) {
-            boolean activo = e.getKey().equals(clave);
-            Tema.botonSidebar(e.getValue(), activo);
-        }
-        lblTitulo.setText(titulos.getOrDefault(clave, clave));
-        lblSub.setText(subtitulos.getOrDefault(clave, ""));
-        switch (clave) {
-            case "DASH" -> dashboard.refrescar();
-            case "PROD" -> productos.refrescar();
-            case "VENT" -> ventas.refrescar();
-            case "CLIE" -> clientes.refrescar();
-            case "USER" -> usuarios.refrescar();
-            case "CONF" -> config.refrescar();
-        }
-        cards.show(centro, clave);
-        actualizarStatus();
+        Pantalla p = pantallas.get(clave);
+        if (p == null) return;
+        actual = clave;
+        menu.forEach((k, b) -> b.activo(k.equals(clave)));
+        cartas.show(centro, clave);
+        p.refrescar();
+        actualizarAvisos();
     }
 
-    private void actualizarStatus() {
-        GestorDatos g = GestorDatos.getInstancia();
-        int bajos = g.productosStockBajo().size();
-        int venc = g.proximosAVencer(30).size();
-        // Badge en sidebar: visible sin entrar al módulo
-        JButton bProd = nav.get("PROD");
-        if (bProd != null) bProd.setText(bajos > 0 ? "📦  Productos (" + bajos + " ⚠)" : "📦  Productos");
-        String alerta = bajos > 0 ? "  •  ⚠ " + bajos + " stock bajo" : "  •  ✔ stock OK";
-        if (venc > 0) alerta += "  •  ⏳ " + venc + " vencen ≤30d";
-        lblStatus.setText(String.format("%d productos  •  %d ventas  •  %d usuarios%s   —   %s",
-                g.getProductos().size(), g.getVentas().size(),
-                g.getUsuarios().size(), alerta, lblTitulo.getText()));
-        lblStatus.setForeground(bajos > 0 || venc > 0 ? Tema.AMARILLO : Tema.TEXTO_SEC);
+    public void nuevoProducto() { mostrar("PRODUCTOS"); ((ProductosPantalla) pantallas.get("PRODUCTOS")).nuevo(); }
+
+    public void verProducto(dominio.Producto p) { mostrar("PRODUCTOS"); ((ProductosPantalla) pantallas.get("PRODUCTOS")).ver(p); }
+
+    /** Número junto a "Productos" cuando algo está por acabarse. */
+    public void actualizarAvisos() {
+        BotonMenu b = menu.get("PRODUCTOS");
+        if (b != null) b.aviso(GestorDatos.getInstancia().productosStockBajo().size());
     }
 
     public Usuario getUsuario() { return usuario; }
+
+    private static class BotonMenu extends JButton {
+        private final String icono;
+        private boolean activo;
+        private int aviso;
+
+        BotonMenu(String t, String icono) {
+            super(t);
+            this.icono = icono;
+            setFont(Tema.negrita(16));
+            setIconTextGap(13);
+            setHorizontalAlignment(SwingConstants.LEFT);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(Ui.margen(13, 14, 13));
+            activo(false);
+        }
+
+        void compacto() { setFont(Tema.fuente(14)); setBorder(Ui.margen(8, 14, 8)); setIcon(Iconos.de(icono, 18, Tema.MARCA_TXT)); }
+
+        void activo(boolean a) {
+            activo = a;
+            setForeground(a ? Color.WHITE : Tema.MARCA_TXT);
+            setIcon(Iconos.de(icono, 22, a ? Tema.SOL : Tema.MARCA_TXT));
+        }
+
+        void aviso(int n) {
+            aviso = n;
+            getAccessibleContext().setAccessibleName(getText() + (n > 0 ? ", " + n + " por acabarse" : ""));
+            repaint();
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Tema.suave(g);
+            if (activo || getModel().isRollover()) {
+                g2.setColor(activo ? Tema.MARCA_ACTIVO : Tema.MARCA_HOVER);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 24, 24);
+            }
+            if (isFocusOwner()) {
+                g2.setColor(Tema.SOL);
+                g2.setStroke(new BasicStroke(2));
+                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 22, 22);
+            }
+            if (aviso > 0) {
+                String t = aviso > 99 ? "99+" : String.valueOf(aviso);
+                g2.setFont(Tema.negrita(13));
+                int w = Math.max(24, g2.getFontMetrics().stringWidth(t) + 14), x = getWidth() - w - 10, y = (getHeight() - 24) / 2;
+                g2.setColor(Tema.SOL);
+                g2.fillRoundRect(x, y, w, 24, 24, 24);
+                g2.setColor(Tema.TINTA);
+                g2.drawString(t, x + (w - g2.getFontMetrics().stringWidth(t)) / 2, y + 17);
+            }
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
 }
