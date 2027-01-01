@@ -12,6 +12,7 @@ public class AuthService {
 
     public static final int MAX_INTENTOS = 5;
     public static final int SEG_BLOQUEO = 60;
+    public static final int MIN_PASS = 6;
 
     private int intentosRestantes = MAX_INTENTOS;
     private long bloqueoHasta = 0;
@@ -61,12 +62,12 @@ public class AuthService {
 
     public Resultado login(String username, String pass) {
         if (bloqueado()) {
-            return new Resultado(false, "⛔ Bloqueado. Espera " + segundosRestantes() + " s…", null);
+            return new Resultado(false, "Demasiados intentos. Espera " + segundosRestantes() + " segundos.", null);
         }
         String u = username == null ? "" : username.trim();
         String p = pass == null ? "" : pass;
         if (u.isEmpty() || p.isEmpty()) {
-            return new Resultado(false, "⚠ Completa usuario y contraseña.", null);
+            return new Resultado(false, "Escribe tu contraseña.", null);
         }
         Usuario encontrado = null;
         for (Usuario x : GestorDatos.getInstancia().getUsuarios()) {
@@ -80,31 +81,31 @@ public class AuthService {
                 bloqueoHasta = System.currentTimeMillis() + SEG_BLOQUEO * 1000L;
                 intentosRestantes = MAX_INTENTOS;
                 guardarBloqueo();
-                return new Resultado(false, "⛔ Demasiados intentos. Bloqueado " + SEG_BLOQUEO + " s.", null);
+                return new Resultado(false, "Demasiados intentos. Espera " + SEG_BLOQUEO + " segundos.", null);
             }
-            return new Resultado(false, "✖ Datos incorrectos. Te quedan " + intentosRestantes + " intento(s).", null);
+            return new Resultado(false, "Contraseña incorrecta. " + (intentosRestantes == 1 ? "Te queda 1 intento." : "Te quedan " + intentosRestantes + " intentos."), null);
         }
         if (!encontrado.isActivo()) {
-            return new Resultado(false, "⛔ Usuario desactivado. Contacta al admin.", null);
+            return new Resultado(false, "Este usuario está desactivado. Habla con el jefe.", null);
         }
         intentosRestantes = MAX_INTENTOS;
         guardarBloqueo();
         GestorDatos.getInstancia().guardarTodo(); // persiste migración hash v2 si aplicó
         Bitacora.registrar("Login OK: " + encontrado.getUsername());
         Sesion.setActual(encontrado); // F10: permisos UI
-        boolean debe = encontrado.verificaPass("1234"); // F7: pass de fábrica
-        return new Resultado(true, debe ? "⚠ Cambia tu contraseña 1234." : "✔ ¡Bienvenido, " + encontrado.getNombre() + "!",
+        boolean debe = "1234".equals(p); // F7: pass de fábrica (ya verificada arriba)
+        return new Resultado(true, debe ? "Cambia la contraseña de fábrica." : "Hola, " + encontrado.getNombre(),
                 encontrado, debe);
     }
 
     /** F7: cambio obligado con mínimo 6. */
     public Resultado cambiarPass(Usuario u, String actual, String nueva) {
         if (u == null) return new Resultado(false, "Sin usuario.", null);
-        if (!u.verificaPass(actual)) return new Resultado(false, "Actual incorrecta.", null);
-        if (nueva == null || nueva.length() < 6) return new Resultado(false, "Mínimo 6 caracteres.", null);
+        if (!u.verificaPass(actual)) return new Resultado(false, "La contraseña actual no es correcta.", null);
+        if (nueva == null || nueva.length() < MIN_PASS) return new Resultado(false, "Usa al menos " + MIN_PASS + " letras o números.", null);
         u.cambiarPass(nueva);
         GestorDatos.getInstancia().guardarTodo();
         Bitacora.registrar("Pass cambiada: " + u.getUsername());
-        return new Resultado(true, "✔ Contraseña actualizada.", u);
+        return new Resultado(true, "Contraseña actualizada.", u);
     }
 }

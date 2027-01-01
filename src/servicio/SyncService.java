@@ -1,20 +1,27 @@
 package servicio;
 
 import datos.GestorDatos;
+import dominio.Cliente;
 import dominio.MovimientoInventario;
+import dominio.Pago;
+import dominio.Producto;
 import dominio.Venta;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * F13: sync offline multi-caja por archivo (USB). Append-only por id: no duplica.
- * Exporta ventas+movimientos+clientes a sync/sync-*.json. Importa lo nuevo.
- * Regla: todas las cajas parten del mismo backup; se pasan el archivo en orden.
+ * F13: une varias cajas sin internet pasando un archivo (USB). Solo agrega lo nuevo, por id.
+ * Viajan ventas, movimientos de inventario, clientes y abonos. Importar dos veces no duplica.
+ * Regla: todas las cajas parten de la misma copia de seguridad (mismos productos).
  */
 public class SyncService {
     public static String exportar() throws Exception {
@@ -22,32 +29,48 @@ public class SyncService {
         String nombre = "sync/sync-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".json";
         GestorDatos g = GestorDatos.getInstancia();
         StringBuilder sb = new StringBuilder("{\"ventas\":[");
-        List<Venta> vs = g.getVentas();
-        for (int i = 0; i < vs.size(); i++) {
-            Venta v = vs.get(i);
-            if (i > 0) sb.append(",");
-            sb.append("{\"id\":\"").append(e(v.getId())).append("\",\"folio\":\"").append(e(v.getFolio()))
-                    .append("\",\"fecha\":\"").append(e(v.getFecha())).append("\",\"vendedor\":\"").append(e(v.getVendedor()))
-                    .append("\",\"tipo\":\"").append(v.getTipoPago()).append("\",\"cliente\":\"").append(e(v.getClienteId()))
-                    .append("\",\"estado\":\"").append(v.getEstado()).append("\",\"total\":").append(v.getTotal()).append(",\"items\":[");
-            List<Venta.Item> its = v.getItems();
-            for (int j = 0; j < its.size(); j++) {
-                Venta.Item it = its.get(j);
-                if (j > 0) sb.append(",");
-                sb.append("{\"pid\":\"").append(e(it.productoId)).append("\",\"cant\":").append(it.cantidad)
+        String coma = "";
+        for (Venta v : g.getVentas()) {
+            sb.append(coma).append("{").append(par("id", v.getId())).append(",").append(par("folio", v.getFolio()))
+                    .append(",").append(par("fecha", v.getFecha())).append(",").append(par("vendedor", v.getVendedor()))
+                    .append(",").append(par("tipo", v.getTipoPago())).append(",").append(par("cliente", v.getClienteId()))
+                    .append(",").append(par("estado", v.getEstado())).append(",").append(par("turno", v.getTurnoId()))
+                    .append(",\"recibido\":").append(v.getRecibido()).append(",\"items\":[");
+            String c2 = "";
+            for (Venta.Item it : v.getItems()) {
+                sb.append(c2).append("{").append(par("pid", it.productoId)).append(",").append(par("nombre", it.nombre))
+                        .append(",\"cant\":").append(it.cantidad)
                         .append(",\"precio\":").append(it.precioUnit).append(",\"costo\":").append(it.costoUnit).append("}");
+                c2 = ",";
             }
             sb.append("]}");
+            coma = ",";
         }
         sb.append("],\"movimientos\":[");
-        List<MovimientoInventario> ms = g.getMovimientos();
-        for (int i = 0; i < ms.size(); i++) {
-            MovimientoInventario m = ms.get(i);
-            if (i > 0) sb.append(",");
-            sb.append("{\"id\":\"").append(e(m.getId())).append("\",\"fecha\":\"").append(e(m.getFecha()))
-                    .append("\",\"pid\":\"").append(e(m.getProductoId())).append("\",\"tipo\":\"").append(m.getTipo())
-                    .append("\",\"cant\":").append(m.getCantidad()).append(",\"antes\":").append(m.getStockAntes())
+        coma = "";
+        for (MovimientoInventario m : g.getMovimientos()) {
+            sb.append(coma).append("{").append(par("id", m.getId())).append(",").append(par("fecha", m.getFecha()))
+                    .append(",").append(par("pid", m.getProductoId())).append(",").append(par("tipo", m.getTipo().name()))
+                    .append(",").append(par("motivo", m.getMotivo()))
+                    .append(",\"cant\":").append(m.getCantidad()).append(",\"antes\":").append(m.getStockAntes())
                     .append(",\"despues\":").append(m.getStockDespues()).append("}");
+            coma = ",";
+        }
+        sb.append("],\"clientes\":[");
+        coma = "";
+        for (Cliente c : g.getClientes()) {
+            sb.append(coma).append("{").append(par("id", c.getId())).append(",").append(par("nombre", c.getNombre()))
+                    .append(",").append(par("telefono", c.getTelefono())).append("}");
+            coma = ",";
+        }
+        sb.append("],\"pagos\":[");
+        coma = "";
+        for (Pago p : g.getPagos()) {
+            sb.append(coma).append("{").append(par("id", p.getId())).append(",").append(par("fecha", p.getFecha()))
+                    .append(",").append(par("cliente", p.getClienteId())).append(",").append(par("tipo", p.getTipo().name()))
+                    .append(",").append(par("cajero", p.getCajero())).append(",").append(par("turno", p.getTurnoId()))
+                    .append(",").append(par("nota", p.getNota())).append(",\"monto\":").append(p.getMonto()).append("}");
+            coma = ",";
         }
         sb.append("]}");
         Files.writeString(Paths.get(nombre), sb.toString());
@@ -55,111 +78,137 @@ public class SyncService {
         return nombre;
     }
 
-    /** Importa lo nuevo por id. Retorna "ventas nuevas + movimientos nuevos". */
+    /** Agrega lo nuevo del archivo y devuelve un resumen legible. */
     public static String importar(String archivo) throws Exception {
         String json = Files.readString(Paths.get(archivo));
+        if (!json.startsWith("{\"ventas\":[")) throw new IllegalArgumentException("ese archivo no es de otra caja");
         GestorDatos g = GestorDatos.getInstancia();
-        Set<String> idsV = new HashSet<>();
-        for (Venta v : g.getVentas()) idsV.add(v.getId());
-        Set<String> idsM = new HashSet<>();
-        for (MovimientoInventario m : g.getMovimientos()) idsM.add(m.getId());
         int nv = 0, nm = 0;
-        // ventas: extrae bloques por "id"... parseo mínimo por marcadores
-        for (String bloque : partir(json, "\"ventas\":[", "]")) {
-            for (String o : objetos(bloque)) {
+        synchronized (g) {
+            for (String o : objetos(subarreglo(json, "clientes"))) {
                 String id = campo(o, "id");
-                if (id.isEmpty() || idsV.contains(id)) continue;
+                if (!id.isEmpty() && g.buscarCliente(id) == null) {
+                    g.getClientes().add(new Cliente(id, campo(o, "nombre"), campo(o, "telefono")));
+                }
+            }
+            Map<String, Venta> ventas = new HashMap<>();
+            for (Venta v : g.getVentas()) ventas.put(v.getId(), v);
+            for (String o : objetos(subarreglo(json, "ventas"))) {
+                String id = campo(o, "id");
+                if (id.isEmpty()) continue;
+                boolean cancelada = "CANCELADA".equals(campo(o, "estado"));
+                Venta mia = ventas.get(id);
+                if (mia != null) {
+                    if (cancelada && !mia.isCancelada()) { // se canceló en la otra caja; su stock vuelve con el movimiento
+                        sumarDeuda(g, mia, -1);
+                        mia.anular("Cancelada en otra caja");
+                    }
+                    continue;
+                }
                 Venta v = new Venta(id, campo(o, "fecha"), campo(o, "vendedor"));
                 v.setFolio(campo(o, "folio"));
                 v.setTipoPago(campo(o, "tipo"));
                 v.setClienteId(campo(o, "cliente"));
-                String items = subarreglo(o, "items");
-                for (String it : objetos(items)) {
-                    v.agregarItem(new Venta.Item(campo(it, "pid"), "", num(it, "cant"),
-                            numd(it, "precio"), numd(it, "costo")));
+                v.setTurnoId(campo(o, "turno"));
+                v.setRecibido(numd(o, "recibido"));
+                for (String it : objetos(subarreglo(o, "items"))) {
+                    Producto p = g.buscarProducto(campo(it, "pid"));
+                    v.agregarItem(new Venta.Item(campo(it, "pid"), p != null ? p.getNombre() : campo(it, "nombre"),
+                            num(it, "cant"), numd(it, "precio"), numd(it, "costo")));
                 }
-                // nombres reales si el producto existe aquí
-                for (Venta.Item it : v.getItems()) {
-                    dominio.Producto p = g.buscarProducto(it.productoId);
-                    if (p != null) { it.nombre = p.getNombre(); p.setStock(p.getStock() - 0); }
-                }
-                String est = campo(o, "estado");
-                if ("CANCELADA".equals(est)) v.anular("sync");
+                if (cancelada) v.anular("Cancelada en otra caja");
+                else sumarDeuda(g, v, 1);
                 g.getVentas().add(v);
-                idsV.add(id);
+                ventas.put(id, v);
                 nv++;
             }
-        }
-        for (String bloque : partir(json, "\"movimientos\":[", "]")) {
-            for (String o : objetos(bloque)) {
+            g.getVentas().sort(Comparator.comparing(Venta::getFecha));
+            Set<String> idsP = new HashSet<>();
+            for (Pago p : g.getPagos()) idsP.add(p.getId());
+            for (String o : objetos(subarreglo(json, "pagos"))) {
+                if (campo(o, "id").isEmpty() || !idsP.add(campo(o, "id"))) continue;
+                Pago p = new Pago(campo(o, "id"), campo(o, "fecha"), campo(o, "cliente"), Pago.Tipo.valueOf(campo(o, "tipo")),
+                        numd(o, "monto"), campo(o, "cajero"), campo(o, "turno"), campo(o, "nota"));
+                g.getPagos().add(p);
+                Cliente c = g.buscarCliente(p.getClienteId());
+                if (c != null && p.getTipo() == Pago.Tipo.ABONO) c.setDeuda(c.getDeuda() - p.getMonto());
+                if (c != null && p.getTipo() == Pago.Tipo.CARGO) c.setDeuda(c.getDeuda() + p.getMonto());
+            }
+            Set<String> idsM = new HashSet<>();
+            for (MovimientoInventario m : g.getMovimientos()) idsM.add(m.getId());
+            for (String o : objetos(subarreglo(json, "movimientos"))) {
                 String id = campo(o, "id");
-                if (id.isEmpty() || idsM.contains(id)) continue;
+                if (id.isEmpty() || !idsM.add(id)) continue;
+                // Aplica la diferencia, no el valor final: así suman las ventas de ambas cajas.
+                int delta = num(o, "despues") - num(o, "antes");
+                Producto p = g.buscarProducto(campo(o, "pid"));
+                int antes = p == null ? 0 : p.getStock();
+                int despues = Math.max(0, antes + delta);
+                if (p != null) p.setStock(despues);
                 g.getMovimientos().add(new MovimientoInventario(id, campo(o, "fecha"), campo(o, "pid"),
-                        "VENTA".equals(campo(o, "tipo")) ? MovimientoInventario.Tipo.VENTA
-                                : "ENTRADA".equals(campo(o, "tipo")) ? MovimientoInventario.Tipo.ENTRADA
-                                        : MovimientoInventario.Tipo.AJUSTE,
-                        num(o, "cant"), num(o, "antes"), num(o, "despues"), "sync"));
-                idsM.add(id);
+                        MovimientoInventario.Tipo.valueOf(campo(o, "tipo")), num(o, "cant"), antes, despues,
+                        campo(o, "motivo") + " (otra caja)"));
                 nm++;
             }
+            g.guardarTodo();
         }
-        g.guardarTodo();
         Bitacora.registrar("Sync importado " + archivo + ": +" + nv + " ventas, +" + nm + " movs");
         Auditoria.registrar("caja", "SYNC", "IMPORTAR", archivo + " +" + nv + "v +" + nm + "m");
-        return "+" + nv + " ventas, +" + nm + " movimientos. Stock: verifica con kardex (no se pisa).";
+        return nv == 0 && nm == 0 ? "No había nada nuevo." : nv + " ventas nuevas y " + nm + " movimientos de inventario.";
     }
 
-    // ---- mini parser JSON (solo este formato) ----
-    private static List<String> partir(String json, String ini, String fin) {
-        List<String> r = new ArrayList<>();
-        int a = json.indexOf(ini);
-        if (a < 0) return r;
-        a += ini.length();
-        int b = json.indexOf(fin, a);
-        if (b < 0) return r;
-        r.add(json.substring(a, b));
-        return r;
+    private static void sumarDeuda(GestorDatos g, Venta v, int signo) {
+        Cliente c = v.esCredito() ? g.buscarCliente(v.getClienteId()) : null;
+        if (c != null) c.setDeuda(c.getDeuda() + signo * v.getTotal());
     }
 
+    private static String par(String clave, String valor) { return "\"" + clave + "\":\"" + e(valor) + "\""; }
+
+    // ---- mini parser JSON (solo este formato; respeta comillas dentro de los textos) ----
     private static List<String> objetos(String arr) {
         List<String> r = new ArrayList<>();
         int d = 0, ini = -1;
+        boolean texto = false;
         for (int i = 0; i < arr.length(); i++) {
             char c = arr.charAt(i);
-            if (c == '{') { if (d == 0) ini = i; d++; }
-            else if (c == '}') { d--; if (d == 0 && ini >= 0) { r.add(arr.substring(ini, i + 1)); ini = -1; } }
+            if (texto) { if (c == '\\') i++; else if (c == '"') texto = false; }
+            else if (c == '"') texto = true;
+            else if (c == '{') { if (d++ == 0) ini = i; }
+            else if (c == '}' && --d == 0) r.add(arr.substring(ini, i + 1));
         }
         return r;
     }
 
     private static String subarreglo(String o, String clave) {
-        String k = "\"" + clave + "\":[";
-        int a = o.indexOf(k);
+        int a = o.indexOf("\"" + clave + "\":[");
         if (a < 0) return "";
-        a += k.length();
+        a += clave.length() + 4;
         int d = 1;
+        boolean texto = false;
         for (int i = a; i < o.length(); i++) {
-            if (o.charAt(i) == '[') d++;
-            else if (o.charAt(i) == ']') { d--; if (d == 0) return o.substring(a, i); }
+            char c = o.charAt(i);
+            if (texto) { if (c == '\\') i++; else if (c == '"') texto = false; }
+            else if (c == '"') texto = true;
+            else if (c == '[') d++;
+            else if (c == ']' && --d == 0) return o.substring(a, i);
         }
         return "";
     }
 
     private static String campo(String o, String clave) {
-        String k = "\"" + clave + "\":\"";
-        int a = o.indexOf(k);
-        if (a >= 0) {
-            a += k.length();
-            int b = o.indexOf("\"", a);
-            return b > a ? o.substring(a, b) : "";
-        }
-        String kn = "\"" + clave + "\":";
-        a = o.indexOf(kn);
+        int a = o.indexOf("\"" + clave + "\":");
         if (a < 0) return "";
-        a += kn.length();
-        int b = a;
-        while (b < o.length() && "-+.0123456789".indexOf(o.charAt(b)) >= 0) b++;
-        return o.substring(a, b);
+        a += clave.length() + 3;
+        StringBuilder sb = new StringBuilder();
+        if (a < o.length() && o.charAt(a) == '"') {
+            for (int i = a + 1; i < o.length() && o.charAt(i) != '"'; i++) {
+                if (o.charAt(i) == '\\') i++;
+                sb.append(o.charAt(i));
+            }
+            return sb.toString();
+        }
+        while (a < o.length() && "-+.0123456789E".indexOf(o.charAt(a)) >= 0) sb.append(o.charAt(a++));
+        return sb.toString();
     }
 
     private static int num(String o, String clave) {
@@ -171,6 +220,6 @@ public class SyncService {
     }
 
     private static String e(String s) {
-        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", "");
     }
 }

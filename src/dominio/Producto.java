@@ -17,6 +17,7 @@ public class Producto implements Serializable {
     private String codigoBarras = "";
     private String proveedorId = "";
     private String fechaVence = ""; // yyyy-MM-dd o ""
+    private String foto = ""; // nombre de archivo en data/fotos, o ""
 
     public Producto(String id, String nombre, String categoria, double precio, int stock) {
         this(id, nombre, categoria, precio * 0.7, precio, stock, 5, "", "", "");
@@ -42,6 +43,7 @@ public class Producto implements Serializable {
         if (codigoBarras == null) codigoBarras = "";
         if (proveedorId == null) proveedorId = "";
         if (fechaVence == null) fechaVence = "";
+        if (foto == null) foto = "";
         if (stockMin <= 0) stockMin = 5;
         if (costoProveedor <= 0 && precio > 0) costoProveedor = Math.round(precio * 0.7 * 100.0) / 100.0;
     }
@@ -71,9 +73,11 @@ public class Producto implements Serializable {
     public void setProveedorId(String p) { this.proveedorId = p == null ? "" : p; }
     public String getFechaVence() { return fechaVence; }
     public void setFechaVence(String f) { this.fechaVence = f == null ? "" : f; }
+    public String getFoto() { return foto == null ? "" : foto; }
+    public void setFoto(String f) { this.foto = f == null ? "" : f; }
     public int getStock() { return stock; }
     public void setStock(int s) { this.stock = s; }
 
     @Override
-    public String toString() { return nombre + " - $" + precio + " (stock " + stock + ")"; }
+    public String toString() { return nombre; }
 }

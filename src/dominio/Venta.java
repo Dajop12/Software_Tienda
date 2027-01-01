@@ -38,11 +38,13 @@ public class Venta implements Serializable {
     private String vendedor;
     private List<Item> items = new ArrayList<>();
     private double total;
-    private String tipoPago = "CONTADO"; // CONTADO | CREDITO (F3 fiado)
+    private String tipoPago = "CONTADO"; // CONTADO (efectivo) | TARJETA | CREDITO (fiado)
     private String clienteId = "";
     private String folio = ""; // F8: T-YYYYMMDD-####
     private String estado = "ACTIVA"; // ACTIVA | CANCELADA (F9)
     private String motivoCancel = "";
+    private double recibido; // efectivo entregado por el cliente (0 = no aplica)
+    private String turnoId = ""; // turno de caja en que se cobró
 
     public Venta(String id, String fecha, String vendedor) {
         this.id = id;
@@ -51,7 +53,13 @@ public class Venta implements Serializable {
     }
 
     public String getTipoPago() { return tipoPago; }
-    public void setTipoPago(String t) { this.tipoPago = "CREDITO".equals(t) ? "CREDITO" : "CONTADO"; }
+    public void setTipoPago(String t) { this.tipoPago = "CREDITO".equals(t) || "TARJETA".equals(t) ? t : "CONTADO"; }
+    public boolean esEfectivo() { return !esCredito() && !"TARJETA".equals(tipoPago); }
+    public double getRecibido() { return recibido; }
+    public void setRecibido(double r) { this.recibido = r; }
+    public double getCambio() { return recibido > total ? recibido - total : 0; }
+    public String getTurnoId() { return turnoId == null ? "" : turnoId; }
+    public void setTurnoId(String t) { this.turnoId = t == null ? "" : t; }
     public String getClienteId() { return clienteId == null ? "" : clienteId; }
     public void setClienteId(String c) { this.clienteId = c == null ? "" : c; }
     public boolean esCredito() { return "CREDITO".equals(tipoPago); }

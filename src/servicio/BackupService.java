@@ -11,9 +11,13 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * F7: backup cifrado AES-GCM (solo JDK). Llave en data/backup.key (no subir a git).
- * crearBackup() -> backup/backup-yyyyMMdd-HHmm.zip.enc ; restaurar() lo revierte.
+ * crearBackup() -> backup/backup-yyyyMMdd-HHmmss.zip.enc ; restaurar() lo revierte.
  */
 public class BackupService {
+    private static final String[] ARCHIVOS = {"usuarios.dat", "productos.dat", "ventas.dat", "proveedores.dat",
+            "movimientos.dat", "clientes.dat", "turnos.dat", "compras.dat", "pagos.dat", "tienda.properties"};
+    private static final int AUTOMATICAS_A_CONSERVAR = 14;
+
     private static byte[] clave() throws Exception {
         Path p = Paths.get("data/backup.key");
         if (!Files.exists(p)) {
@@ -26,15 +30,35 @@ public class BackupService {
         return Files.readAllBytes(p);
     }
 
-    public static String crearBackup() throws Exception {
+    /** Una copia automática por día; conserva las últimas 14. Las manuales no se borran. */
+    public static void copiaDiaria() {
+        try {
+            String hoy = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
+            List<String> autos = new ArrayList<>(listar());
+            autos.removeIf(x -> !x.startsWith("backup/auto-"));
+            if (autos.stream().noneMatch(x -> x.contains("auto-" + hoy))) autos.add(crear("auto-"));
+            for (int i = 0; i < autos.size() - AUTOMATICAS_A_CONSERVAR; i++) Files.deleteIfExists(Paths.get(autos.get(i)));
+        } catch (Exception e) {
+            Bitacora.registrar("La copia automática falló: " + e.getMessage());
+        }
+    }
+
+    public static String crearBackup() throws Exception { return crear("backup-"); }
+
+    private static synchronized String crear(String prefijo) throws Exception {
         Files.createDirectories(Paths.get("backup"));
-        String nombre = "backup-" + java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".zip.enc";
+        String nombre = prefijo + java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".zip.enc";
         // 1) zip data/*.dat en memoria
         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bos)) {
-            for (String f : new String[]{"usuarios.dat", "productos.dat", "ventas.dat",
-                    "proveedores.dat", "movimientos.dat", "clientes.dat", "turnos.dat", "compras.dat"}) {
+            List<String> archivos = new ArrayList<>(List.of(ARCHIVOS));
+            if (Files.isDirectory(Paths.get("data/fotos"))) {
+                try (var fotos = Files.list(Paths.get("data/fotos"))) {
+                    fotos.filter(Files::isRegularFile).forEach(x -> archivos.add("fotos/" + x.getFileName()));
+                }
+            }
+            for (String f : archivos) {
                 Path p = Paths.get("data/" + f);
                 if (!Files.exists(p)) continue;
                 zip.putNextEntry(new ZipEntry(f));
@@ -76,12 +100,23 @@ public class BackupService {
         c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(clave(), "AES"),
                 new GCMParameterSpec(128, all, 0, 12));
         byte[] zip = c.doFinal(all, 12, all.length - 12);
+        Path base = Paths.get("data").toAbsolutePath().normalize();
+        java.util.Set<String> incluidos = new java.util.HashSet<>();
         try (ZipInputStream zin = new ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
             ZipEntry e;
             while ((e = zin.getNextEntry()) != null) {
-                Files.write(Paths.get("data/" + e.getName()), zin.readAllBytes());
+                Path destino = base.resolve(e.getName()).normalize();
+                if (!destino.startsWith(base)) throw new java.io.IOException("Copia con rutas inválidas");
+                Files.createDirectories(destino.getParent());
+                Files.write(destino, zin.readAllBytes());
+                incluidos.add(e.getName());
             }
         }
-        Bitacora.registrar("Backup restaurado: " + archivo + " (reinicia la app)");
+        // Copia de una versión anterior: no mezclar sus datos con abonos posteriores a ella.
+        if (!incluidos.contains("pagos.dat")) Files.deleteIfExists(base.resolve("pagos.dat"));
+        // Recarga en memoria: si no, la siguiente venta sobrescribiría lo restaurado.
+        ConfigTienda.recargar();
+        datos.GestorDatos.getInstancia().recargar();
+        Bitacora.registrar("Copia restaurada: " + archivo);
     }
 }

@@ -1,57 +1,70 @@
-# 🛒 Software Tienda (Minimarket) — Gestión Empresarial v2.0
+# Software Tienda
 
-Sistema de punto de venta avanzado con control de inventario, gestión de créditos (fiados) y administración de usuarios.
+Punto de venta para tiendas y minimarkets: vender, cobrar, llevar el fiado, cuidar el inventario y cerrar la caja. Funciona en tu computadora, sin internet.
 
-## 🚀 1. Ejecución y Lanzamiento
+## Abrir la tienda
 
-### Compilación y Arranque (PowerShell)
-```powershell
-$files = (Get-ChildItem -Recurse -Filter "*.java" -Path "src").FullName
-javac -encoding UTF-8 -cp "lib/*" -d bin $files
-java -cp "bin;lib/*" App
+1. Instala el **JDK 17 o más nuevo** desde [adoptium.net](https://adoptium.net) (solo la primera vez).
+2. Abre el programa:
+   - **Windows:** doble clic en `Iniciar Tienda.bat`.
+   - **Linux o Mac:** ejecuta `./iniciar.sh`.
+
+La primera vez, tres pasos cortos te piden el nombre de la tienda, tu nombre con una contraseña, y si quieres empezar con productos de muestra o con la tienda vacía.
+
+## Cómo se usa
+
+| Quiero… | Dónde |
+| :-- | :-- |
+| Cobrar | **Vender**: toca los productos y pulsa *Cobrar*. Calcula el cambio. |
+| Fiar | En *Cobrar*, elige **Fiado** y el cliente. |
+| Recibir un pago de fiado | **Clientes**: toca a la persona y pulsa *Recibir pago*. |
+| Anotar mercancía que llegó | **Productos**: toca el producto y pulsa *Llegó mercancía*. |
+| Cancelar una venta | **Ventas**: toca la venta y cancélala. Los productos y la deuda regresan solos. |
+| Cerrar el día | **Vender**: *Cerrar caja*. Cuentas el dinero y te dice si falta o sobra. |
+| Recuperar una copia | **Ajustes**: *Copias de seguridad*. |
+
+Atajos: `Ctrl+1`, `Ctrl+2`… cambian de pantalla; en Vender, `F2` busca y `F4` cobra. El lector de código de barras funciona en el buscador.
+
+## Quién puede hacer qué
+
+| Papel | Permisos |
+| :-- | :-- |
+| **Jefe** (`ADMIN`) | Todo: costos, ganancias, productos, equipo y ajustes. |
+| **Vendedor** (`VENDEDOR`) | Vende, cobra, atiende el fiado y su caja. Ve los productos, sin costos ni ganancias. |
+| **Solo mirar** (`CONSULTA`) | Ve productos y ventas, sin cambiar nada. |
+
+Las cuentas nuevas las crea el jefe en **Equipo**.
+
+## Tus datos
+
+- Todo se guarda en la carpeta `data/`, junto al programa. Las copias van a `backup/`.
+- Cada día se hace una copia automática y se conservan las últimas 14.
+- Las copias están cifradas con `data/backup.key`. **Guarda ese archivo en otro lugar (una USB, por ejemplo): sin él, las copias no se pueden abrir.**
+- Los datos de la versión anterior se abren sin hacer nada.
+
+## Para desarrollar
+
+```
+src/
+  App.java          arranque
+  dominio/          Producto, Cliente, Venta, TurnoCaja, Pago…
+  datos/            GestorDatos: guarda y aplica las reglas de la tienda
+  servicio/         usuarios, copias, configuración, dinero, sincronización
+  infraestructura/  API para la app del jefe (puerto 8080)
+  vista/
+    componentes/    tema, botones, tablas, diálogos
+    dialogos/       cobrar, producto, cliente, caja, ticket
+    pantallas/      una clase por pantalla
+  recursos/         iconos y tipografía
+pruebas/            pruebas de la lógica
+android-jefe/       app del jefe para Android
+api/                documentación de esa app
 ```
 
-> **Framework Visual:** El diseño utiliza **FlatLaf** para una experiencia de usuario moderna y oscura.
-> **Acceso Inicial:** Usuario: `admin` / Clave: `1234`. Se solicitará el cambio de contraseña al primer ingreso.
+Pruebas (usan una carpeta temporal, nunca tus datos):
 
-## 🛡️ Seguridad y Datos
-- **Carga Segura:** La app crea datos demo solo en la primera ejecución.
-- **Integridad:** Si un archivo de datos (`.dat`) está dañado, la app detendrá el inicio para evitar pérdida de información. Se recomienda restaurar desde un backup válido.
-- **Escritura Atómica:** Los cambios se guardan en archivos temporales antes de sustituir el original para prevenir errores por cortes de energía.
+```bash
+./pruebas/probar.sh
+```
 
-## 🛠️ Funcionalidades Principales
-
-### 💰 Punto de Venta y Fiados
-- **Flujo de Venta:** Obligatorio abrir turno $\rightarrow$ Vender $\rightarrow$ Cerrar turno (Genera reporte de ganancias).
-- **Gestión de Créditos (Fiado):** 
-  - Ventas a crédito vinculadas a clientes.
-  - **Módulo de Clientes:** Panel dedicado para crear clientes, registrar nuevas deudas o aplicar abonos/pagos.
-  - **Control Visual:** Alertas en rojo para clientes con deuda pendiente.
-- **Anulaciones:** Capacidad de anular folios con motivo, devolviendo el stock automáticamente y revirtiendo la deuda del cliente.
-
-### 📦 Control de Inventario
-- **Gestión de Productos:** CRUD completo con validación de precios y stock.
-- **Entradas de Proveedor:** Registro de facturas que incrementan el stock y definen fechas de vencimiento.
-- **Kardex:** Historial detallado de cada movimiento (entradas/salidas) por producto.
-- **Alertas de Caducidad:** Semáforo visual en la tabla (Rojo: Vencido, Amarillo: $\le 30$ días).
-
-### 📊 Administración y Cierre
-- **Reportes:** Generación de reportes diarios (ventas, anulaciones, top 5 productos, deuda total).
-- **Respaldo:** Sistema de backup cifrado y sincronización entre múltiples cajas vía exportación/importación.
-
-### 📱 Acceso Remoto (Módulo Jefe)
-- **Mini API Server:** Servidor interno en el puerto `:8080` para consulta desde dispositivos móviles.
-- **Endpoints Seguros:** Acceso a stock bajo, ventas del día, deudas y reportes mediante token.
-- **Notificaciones Push:** Integración con Firebase Cloud Messaging (FCM) para alertas críticas en el celular del dueño.
-
-## 🎨 Interfaz y Experiencia de Usuario (UX)
-- **Estética Moderna:** Paleta de colores *Deep Night & Electric Blue* diseñada para reducir la fatiga visual.
-- **Tipografía Amigable:** Uso de fuentes modernas y legibles (**Arial Black / Inter**) para una lectura rápida en entorno de negocio.
-- **Atajos de Teclado:** Navegación rápida mediante `Ctrl+1` hasta `Ctrl+6`.
-
-## 🔑 Roles de Usuario
-| Rol | Permisos |
-| :--- | :--- |
-| **ADMIN (JEFE)** | Acceso total: costos, entradas de proveedor, ganancias, gestión de usuarios y deudas. |
-| **VENDEDOR** | Ventas, consulta de productos (sin ver costos) y gestión de turnos. |
-| **CONSULTA** | Solo visualización de datos. |
+Java Swing con [FlatLaf](https://www.formdev.com/flatlaf/). Iconos [Lucide](https://lucide.dev) (ISC) y tipografía Atkinson Hyperlegible (OFL); sus licencias están en `src/recursos/`.
