@@ -59,15 +59,18 @@ public class AjustesPantalla extends Pantalla {
 
     private JPanel tienda() {
         JTextField nombre = Ui.campo(ConfigTienda.get("nombre", ""), "Ej. Abarrotes Lupita"), dir = Ui.campo(ConfigTienda.direccion(), "Opcional"),
-                tel = Ui.campo(ConfigTienda.telefono(), "Opcional"), msg = Ui.campo(ConfigTienda.mensajeTicket(), "Opcional"),
+                tel = Ui.campo(ConfigTienda.telefono(), "Opcional"), doc = Ui.campo(ConfigTienda.documento(), "Opcional"), msg = Ui.campo(ConfigTienda.mensajeTicket(), "Opcional"),
                 iva = Ui.campo(Dinero.campo(ConfigTienda.iva()), "0"), sim = Ui.campo(ConfigTienda.simbolo(), "$");
         JComboBox<String> formato = Ui.lista(List.of("Con centavos: 1,500.00", "Sin centavos: 1.500"));
         formato.setSelectedIndex(ConfigTienda.sinCentavos() ? 1 : 0);
         JPanel g = Ui.limpio(new GridLayout(0, 2, 16, 14));
         g.add(Dialogo.campoCon("Nombre de la tienda", nombre, null));
         g.add(Dialogo.campoCon("Dirección", dir, null));
-        g.add(Dialogo.campoCon("Teléfono", tel, null));
-        g.add(Dialogo.campoCon("Mensaje al final del ticket", msg, null));
+        JPanel ident = Ui.limpio(new GridLayout(1, 2, 12, 0));
+        ident.add(Dialogo.campoCon("Teléfono", tel, null));
+        ident.add(Dialogo.campoCon("NIT", doc, null));
+        g.add(ident);
+        g.add(Dialogo.campoCon("Mensaje al final del ticket y la factura", msg, null));
         JPanel din = Ui.limpio(new GridLayout(1, 2, 12, 0));
         din.add(Dialogo.campoCon("Símbolo de moneda", sim, null));
         din.add(Dialogo.campoCon("IVA %", iva, "0 para no mostrarlo"));
@@ -81,6 +84,7 @@ public class AjustesPantalla extends Pantalla {
             ConfigTienda.set("nombre", nombre.getText().trim());
             ConfigTienda.set("direccion", dir.getText().trim());
             ConfigTienda.set("telefono", tel.getText().trim());
+            ConfigTienda.set("documento", doc.getText().trim());
             ConfigTienda.set("mensaje", msg.getText().trim());
             ConfigTienda.set("iva", Dinero.campo(i));
             ConfigTienda.set("simbolo", sim.getText().isBlank() ? "$" : sim.getText().trim());
@@ -88,7 +92,7 @@ public class AjustesPantalla extends Pantalla {
             ConfigTienda.guardar();
             app.reconstruir("AJUSTES", "Cambios guardados.");
         }));
-        return bloque("Mi tienda", "Estos datos salen en tus tickets.", g, pie);
+        return bloque("Mi tienda", "Estos datos salen en tus tickets y facturas.", g, pie);
     }
 
     private JPanel apariencia() {

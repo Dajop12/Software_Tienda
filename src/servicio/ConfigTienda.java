@@ -46,6 +46,8 @@ public class ConfigTienda {
     public static String nombre() { return tieneNombre() ? get("nombre", "") : "Mi Tienda"; }
     public static String direccion() { return get("direccion", ""); }
     public static String telefono() { return get("telefono", ""); }
+    /** NIT o identificación fiscal de la tienda, para la factura. */
+    public static String documento() { return get("documento", ""); }
     public static String mensajeTicket() { return get("mensaje", "¡Gracias por su compra!"); }
     public static String simbolo() { return get("simbolo", "$"); }
     /** true: 1.500 (sin centavos). false: 1,500.00 */

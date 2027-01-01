@@ -55,7 +55,7 @@ public final class Ticket {
         return sb.append(RAYA).toString();
     }
 
-    private static String cajero(String username) {
+    static String cajero(String username) {
         return GestorDatos.getInstancia().getUsuarios().stream().filter(u -> u.getUsername().equals(username))
                 .map(dominio.Usuario::getNombre).findFirst().orElse(username);
     }
